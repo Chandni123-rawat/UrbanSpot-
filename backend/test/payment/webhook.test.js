@@ -90,3 +90,44 @@ test("cannot dispatch a refund when its booking is no longer available to lock",
     } } } }), { status: 409 });
     assert.equal(calls.some(sql => sql.includes("SELECT * FROM payments")), false);
 });
+
+test("a webhook can be redelivered after a settlement error and is deduplicated after commit", async () => {
+    let committed = false;
+    let refundCalls = 0;
+    const { razorpayWebhook } = createPaymentController({
+        bookingHandler: handler => handler,
+        bookingError: (status, message) => Object.assign(new Error(message), { status }),
+        webhookSecret: secret,
+        applyRefund: async () => {
+            if (++refundCalls === 1) throw new Error("fixture refund write failed");
+        },
+        transaction: async callback => {
+            let claimed = false;
+            await callback({ query: async sql => {
+                if (sql.startsWith("SELECT id, booking_id")) return { rows: [{ id: 3, booking_id: 7 }] };
+                if (sql.includes("INSERT INTO razorpay_webhook_events")) {
+                    claimed = !committed;
+                    return { rowCount: claimed ? 1 : 0 };
+                }
+                if (sql.includes("FROM bookings")) return { rows: [{ id: 7 }] };
+                if (sql.includes("FROM payments")) return { rows: [{
+                    id: 3, status: "SUCCESS", amount: "12.34", currency: "INR", razorpay_payment_id: "pay_fixture",
+                }] };
+                throw new Error("Unexpected query");
+            } });
+            if (claimed) committed = true;
+        },
+    });
+    const rawBody = Buffer.from(JSON.stringify({ event: "refund.processed", payload: { refund: { entity: {
+        id: "rfnd_fixture", payment_id: "pay_fixture", amount: 1234,
+    } } } }));
+    const signature = createHmac("sha256", secret).update(rawBody).digest("hex");
+    const req = { rawBody, get: name => name === "x-razorpay-signature" ? signature : "event_fixture" };
+    const run = () => razorpayWebhook(req, { json: response => response });
+    await assert.rejects(run(), /fixture refund write failed/);
+    assert.equal(committed, false);
+    assert.deepEqual(await run(), { received: true });
+    assert.deepEqual(await run(), { received: true });
+    assert.equal(committed, true);
+    assert.equal(refundCalls, 2);
+});
