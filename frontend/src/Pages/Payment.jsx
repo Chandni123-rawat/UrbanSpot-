@@ -22,7 +22,14 @@ function BookingPayment({ id, api, onConfirmed }) {
         const current = createPaymentSession({ api, id, onState: setCheckout });
         session.current = current;
         const stopPolling = pollPaymentBooking({
-            api, id, onError: setPollError, onBooking(result) {
+            api, id, onError(message, unavailable) {
+                setPollError(message);
+                if (unavailable) {
+                    setBooking(null);
+                    current.close();
+                }
+            },
+            onBooking(result) {
                 setPollError("");
                 setBooking(result);
                 if (result.status !== "PENDING_PAYMENT") current.close();

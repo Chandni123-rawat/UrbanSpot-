@@ -6,7 +6,8 @@ function fixture(get) {
     const bookings = [], errors = [], timers = new Map();
     let nextTimer = 0;
     const stop = pollPaymentBooking({
-        api: { get }, id: "7", onBooking: booking => bookings.push(booking), onError: error => errors.push(error),
+        api: { get }, id: "7", onBooking: booking => bookings.push(booking),
+        onError: (message, unavailable = false) => errors.push({ message, unavailable }),
         clock: {
             setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id; },
             clearTimeout(id) { timers.delete(id); },
@@ -62,7 +63,10 @@ test("stops polling when the booking is unavailable or the session has ended", a
         const state = fixture(async () => { throw { response: { status } }; });
         await Promise.resolve();
         assert.equal(state.timers.size, 0);
-        assert.equal(state.errors[0], status === 401 ? "Sign in again to check this booking." : "This booking is unavailable.");
+        assert.deepEqual(state.errors[0], {
+            message: status === 401 ? "Sign in again to check this booking." : "This booking is unavailable.",
+            unavailable: true,
+        });
         state.stop();
     }
 });

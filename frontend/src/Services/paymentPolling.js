@@ -16,7 +16,7 @@ export function pollPaymentBooking({ api, id, onBooking, onError, intervalMs = 4
             if (controller.signal.aborted) return;
             const status = error?.response?.status;
             if ([401, 403, 404].includes(status)) {
-                onError(status === 401 ? "Sign in again to check this booking." : "This booking is unavailable.");
+                onError(status === 401 ? "Sign in again to check this booking." : "This booking is unavailable.", true);
                 return;
             }
             onError("Could not check booking status. Retrying…");
