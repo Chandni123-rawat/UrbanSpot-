@@ -9,9 +9,9 @@ const entity = { id: "pay_fixture", order_id: "order_fixture", amount: 1234, cur
 const signature = createHmac("sha256", secret).update("order_fixture|pay_fixture").digest("hex");
 
 function fixture({ provider = entity, known = payment, locked = payment, attemptCount = 1, expired = false,
-    reserveRefund, submitReservedRefund, logger, failWrite } = {}) {
+    reserveRefund, submitReservedRefund, logger, failWrite, bookingAmount = "12.34" } = {}) {
     const calls = [];
-    const booking = { id: 7, status: "PENDING_PAYMENT", seeker_id: 4, owner_id: 5, expired };
+    const booking = { id: 7, status: "PENDING_PAYMENT", seeker_id: 4, owner_id: 5, expired, amount: bookingAmount };
     const controller = createPaymentController({
         db: { query: async (_sql, params) => {
             assert.deepEqual(params, ["7", 4, "order_fixture"]);
@@ -141,6 +141,15 @@ test("a failed settlement write prevents confirmation side effects and a success
     assert.equal(calls.includes("commit"), false);
     assert.equal(calls.includes("payment-success"), false);
     assert.equal(res.body, undefined);
+});
+
+test("an eligible capture must also match the locked booking total", async () => {
+    for (const bookingAmount of ["12.35", null]) {
+        const { verify, calls, res } = fixture({ bookingAmount });
+        await assert.rejects(verify(), { status: 409, message: "The captured payment does not match the current booking total." });
+        assert.equal(calls.some(call => call.includes("INSERT INTO") || call.includes("UPDATE bookings")), false);
+        assert.equal(res.body, undefined);
+    }
 });
 
 test("a late failed attempt leaves a captured payment and confirmed booking intact", async () => {

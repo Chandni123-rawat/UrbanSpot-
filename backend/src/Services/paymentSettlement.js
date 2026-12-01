@@ -1,9 +1,21 @@
 const { paymentTransition } = require("./paymentTransition");
+const { toInrPaise } = require("./paymentAmount");
 
 async function settlePayment(client, booking, payment, entity, { bookingError, notifyBooking, reserveRefund }) {
     const transition = paymentTransition(booking, payment, entity);
     if (transition === "conflict") throw bookingError(409, "The payment state conflicts with this reservation.");
     if (transition === "refund" && !reserveRefund) throw bookingError(503, "Late payment processing is unavailable.");
+    if (transition === "confirm") {
+        let bookingAmount;
+        try {
+            bookingAmount = toInrPaise(booking.amount);
+        } catch (error) {
+            if (!(error instanceof RangeError)) throw error;
+        }
+        if (bookingAmount !== entity.amount) {
+            throw bookingError(409, "The captured payment does not match the current booking total.");
+        }
+    }
 
     // A conflict on another payment must never authorize a transition on this one.
     const { rowCount } = await client.query(
