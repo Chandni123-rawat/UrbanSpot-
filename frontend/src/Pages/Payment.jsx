@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import api from "../services/api";
+import { formatMoney } from "../services/discovery";
 import { pollPaymentBooking } from "../Services/paymentPolling.js";
 import { createPaymentSession } from "../Services/paymentSession.js";
 import { watchPaymentExpiry } from "../Services/paymentExpiry.js";
+import "./booking.css";
 import "./payment.css";
 
 const confirmedStatuses = ["CONFIRMED", "ACTIVE", "COMPLETED"];
 const canOpen = ["ready", "cancelled", "error"];
-const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
-
-export default function Payment(props) {
-    return <BookingPayment key={props.id} {...props} />;
+export default function Payment() {
+    const { id } = useParams();
+    const navigate = useNavigate();
+    return <BookingPayment key={id} id={id} api={api}
+        onConfirmed={() => navigate(`/booking/${encodeURIComponent(id)}`, { replace: true })} />;
 }
 
 function BookingPayment({ id, api, onConfirmed }) {
@@ -73,7 +78,7 @@ function BookingPayment({ id, api, onConfirmed }) {
     const expiry = holdExpiresAt ? new Date(holdExpiresAt) : null;
 
     return <main className="booking-page payment-page">
-        <a href={bookingPath}>← Booking details</a>
+        <Link to={bookingPath}>← Booking details</Link>
         <h1>Parking payment</h1>
         {pollError && <p role="status">{pollError}</p>}
         {!booking && !pollError && <p role="status">Loading payment information…</p>}
@@ -83,7 +88,7 @@ function BookingPayment({ id, api, onConfirmed }) {
                 {typeof booking.start_time === "string" && typeof booking.end_time === "string" &&
                     ` · ${booking.start_time.slice(0, 5)}–${booking.end_time.slice(0, 5)}`}</p>
             <dl className="booking-fields">
-                <div><dt>Total</dt><dd>{hasAmount ? money.format(Number(amount)) : "Unavailable"}</dd></div>
+                <div><dt>Total</dt><dd>{hasAmount ? formatMoney(amount) : "Unavailable"}</dd></div>
                 {booking.payment_status && <div><dt>Payment status</dt><dd>{booking.payment_status}</dd></div>}
                 {expiry && Number.isFinite(expiry.getTime()) && <div><dt>Hold expires</dt>
                     <dd>{expiry.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</dd></div>}
