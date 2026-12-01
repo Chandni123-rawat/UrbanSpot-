@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { pollPaymentBooking } from "../Services/paymentPolling.js";
 import { createPaymentSession } from "../Services/paymentSession.js";
+import { watchPaymentExpiry } from "../Services/paymentExpiry.js";
 
 const confirmedStatuses = ["CONFIRMED", "ACTIVE", "COMPLETED"];
 const canOpen = ["ready", "cancelled", "error"];
@@ -14,6 +15,7 @@ function BookingPayment({ id, api, onConfirmed }) {
     const [booking, setBooking] = useState(null);
     const [pollError, setPollError] = useState("");
     const [checkout, setCheckout] = useState({ phase: "ready", message: "" });
+    const [expiredHold, setExpiredHold] = useState(null);
     const session = useRef(null);
     const payButton = useRef(null);
     const confirmation = useRef(null);
@@ -54,12 +56,15 @@ function BookingPayment({ id, api, onConfirmed }) {
     }, [checkout.phase]);
 
     const awaitingPayment = booking?.status === "PENDING_PAYMENT";
+    const holdExpiresAt = awaitingPayment ? booking.expires_at : null;
+    useEffect(() => watchPaymentExpiry(holdExpiresAt, () => setExpiredHold(holdExpiresAt)), [holdExpiresAt]);
+    const holdExpired = Boolean(holdExpiresAt && expiredHold === holdExpiresAt);
     const active = ["opening", "checkout", "verifying"].includes(checkout.phase);
     const bookingPath = `/booking/${encodeURIComponent(id)}`;
     const amount = booking?.amount;
     const hasAmount = (typeof amount === "string" && amount.trim() !== "" || typeof amount === "number") &&
         Number.isFinite(Number(amount));
-    const expiry = awaitingPayment && booking.expires_at ? new Date(booking.expires_at) : null;
+    const expiry = holdExpiresAt ? new Date(holdExpiresAt) : null;
 
     return <main className="booking-page">
         <a href={bookingPath}>← Booking details</a>
@@ -79,9 +84,16 @@ function BookingPayment({ id, api, onConfirmed }) {
             </dl>
             {awaitingPayment ? <>
                 <p>Razorpay Test Mode</p>
+                {holdExpired && <p role="status">The payment hold has expired. Check your booking for updates.</p>}
                 <button ref={payButton} className="primary" type="button"
-                    disabled={!hasAmount || !canOpen.includes(checkout.phase)}
-                    onClick={() => { void session.current?.open(); }}>
+                    disabled={holdExpired || !hasAmount || !canOpen.includes(checkout.phase)}
+                    onClick={() => {
+                        if (expiry && expiry.getTime() <= Date.now()) {
+                            setExpiredHold(holdExpiresAt);
+                            return;
+                        }
+                        void session.current?.open();
+                    }}>
                     {active ? "Checkout in progress…" : "Open Razorpay Checkout"}
                 </button>
                 {checkout.canRetryVerification && <button type="button"
