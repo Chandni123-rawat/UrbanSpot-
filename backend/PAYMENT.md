@@ -24,10 +24,17 @@ The paths below assume the payment router is mounted at `/api/payments`. Use the
 
 The frontend payment page receives the booking ID, a stable API client with the supplied `get` and `post` methods, and an optional booking-confirmation callback. The feature router can provide the ID and translate the callback to booking navigation when the shared route is available.
 
+The verification request uses `razorpay_order_id`, `razorpay_payment_id`, and `razorpay_signature`. The successful response contains `booking.id`, `booking.status`, and `payment.status`. The create response contains `payment.id`, `payment.status`, `payment.amount`, `razorpay.keyId`, `razorpay.orderId`, `razorpay.amount`, and `razorpay.currency`. The checkout amount is integer paise. Treat `409` as a booking or payment conflict and `502` or `504` as provider failures. A timeout on a write can leave the provider outcome unknown.
+
+## Test-mode configuration
+
+Keep `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the server. The provider client accepts test key IDs only. Wire the same test API key secret to the provider client and checkout HMAC verification. Use a separate webhook signing secret and subscribe the project test endpoint to `payment.captured`, `payment.failed`, `refund.created`, `refund.processed`, and `refund.failed`.
+
 ## Settlement and recovery
 
 - Browser verification looks up the order by booking and seeker before validating the HMAC against the stored order ID. It checks the Razorpay payment's ID, order, amount, and currency before interpreting its status. An authorized payment returns `202` without confirming the booking.
 - Captures and failed attempts lock the booking before locking its payment. The attempt upsert checks which order owns the provider payment ID. A replay of the settled payment leaves the booking and payment unchanged, and a competing capture is rejected.
+- Order creation holds the booking lock through the provider request and rechecks expiry before returning a new order. If the provider succeeds and the database commit fails, operators need the approved reconciliation procedure before retrying. Captures with a total that no longer matches the locked booking return `409` and require reconciliation before the booking can be confirmed.
 - A late capture reserves a refund within the settlement transaction and submits it after commit. If submission fails, the settled response is preserved and a sanitized warning is logged. A recovery process must reconcile the existing reservation with Razorpay before attempting another submission.
 - The checkout page can retry verification with the same signed payment details after a timeout or network interruption. The signed details stay in memory and are cleared on teardown. The page keeps new checkout disabled while the result is uncertain.
 
@@ -40,6 +47,6 @@ The frontend payment page receives the booking ID, a stable API client with the 
 - **Refunds.** Confirm the cancellation authorization policy and the refund reservation and reconciliation contracts before enabling submissions. An upstream timeout leaves the result uncertain and requires reconciliation before retrying.
 - **Checkout.** Confirm the frontend router, API client, booking response, and navigation contracts before registering the payment page. Use Razorpay Test Mode with automatic capture for any approved sandbox exercise.
 
-The accounts branch assigns an integer `req.user.userId`. The admin integration branch anticipates `/api/payments` and renders the payment page under `/payment/:id` without passing props. Its shared entry points need a composition change to provide the dependencies above, including the payment page props and case-correct module paths. The fetched branches still have an empty `backend/database.sql` and lack the booking transaction and refund service implementations needed to verify these contracts.
+The accounts branch assigns an integer `req.user.userId` and exports an Axios client using the configured API base URL. The admin integration branch anticipates `/api/payments`, captures raw bytes for the exact webhook path, and renders the payment page under `/payment/:id` without passing props. Its shared entry points need a composition change to provide the dependencies above, including the payment page props and case-correct module paths. The fetched branches still have an empty `backend/database.sql` and lack the booking transaction and refund service implementations needed to verify these contracts.
 
 The modules currently run in isolation. Real PostgreSQL locking, signed webhook delivery through the shared Express parser, and navigation through the application router still depend on these integration contracts.
