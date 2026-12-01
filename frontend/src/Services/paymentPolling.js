@@ -12,8 +12,13 @@ export function pollPaymentBooking({ api, id, onBooking, onError, intervalMs = 4
             }
             onBooking(booking);
             if (booking.status !== "PENDING_PAYMENT") return;
-        } catch {
+        } catch (error) {
             if (controller.signal.aborted) return;
+            const status = error?.response?.status;
+            if ([401, 403, 404].includes(status)) {
+                onError(status === 401 ? "Sign in again to check this booking." : "This booking is unavailable.");
+                return;
+            }
             onError("Could not check booking status. Retrying…");
         }
         if (!controller.signal.aborted) timer = clock.setTimeout(refresh, intervalMs);

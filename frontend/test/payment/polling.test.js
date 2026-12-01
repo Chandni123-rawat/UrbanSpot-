@@ -56,3 +56,13 @@ test("aborts and ignores a booking response delivered after cleanup", async () =
     assert.deepEqual(state.bookings, []);
     assert.equal(state.timers.size, 0);
 });
+
+test("stops polling when the booking is unavailable or the session has ended", async () => {
+    for (const status of [401, 403, 404]) {
+        const state = fixture(async () => { throw { response: { status } }; });
+        await Promise.resolve();
+        assert.equal(state.timers.size, 0);
+        assert.equal(state.errors[0], status === 401 ? "Sign in again to check this booking." : "This booking is unavailable.");
+        state.stop();
+    }
+});
