@@ -44,3 +44,16 @@ test("bounds a stalled response body", async () => {
     });
     await assert.rejects(provider.request("/orders"), { status: 504, message: "Razorpay did not respond in time." });
 });
+
+test("discards upstream error bodies and rejects non-object success payloads", async () => {
+    let cancelled = false;
+    const provider = createPaymentProvider({ ...keys, fetchImpl: async () => ({
+        ok: false, body: { cancel: async () => { cancelled = true; } },
+    }) });
+    await assert.rejects(provider.request("/orders"), { status: 502 });
+    assert.equal(cancelled, true);
+    for (const payload of [null, [], "ok"]) {
+        const malformed = createPaymentProvider({ ...keys, fetchImpl: async () => ({ ok: true, json: async () => payload }) });
+        await assert.rejects(malformed.request("/orders"), { status: 502, message: "Razorpay request failed." });
+    }
+});

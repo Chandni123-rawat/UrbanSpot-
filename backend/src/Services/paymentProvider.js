@@ -18,8 +18,16 @@ function createPaymentProvider({ keyId, keySecret, fetchImpl = fetch, timeoutMs 
                 headers: { authorization, "content-type": "application/json" },
                 body: body === undefined ? undefined : JSON.stringify(body),
             });
-            if (!response.ok) throw new Error("Provider HTTP error");
-            return await response.json();
+            if (!response.ok) {
+                // Release error response streams without reading or reporting their contents.
+                void response.body?.cancel().catch(() => {});
+                throw new Error("Provider HTTP error");
+            }
+            const payload = await response.json();
+            if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+                throw new Error("Invalid provider response");
+            }
+            return payload;
         } catch {
             const timedOut = signal.aborted;
             const error = new Error(timedOut ? "Razorpay did not respond in time." : "Razorpay request failed.");
