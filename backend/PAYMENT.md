@@ -4,10 +4,11 @@ The payment tests use Node.js 20 and the built-in test runner. From the reposito
 
 ```sh
 npm --prefix frontend ci
+npm --prefix backend ci
 node --test backend/test/payment frontend/test/payment
 ```
 
-The tests use fixture credentials, an injected Razorpay transport, mocked database queries, and fake checkout callbacks. The tests run without a database or Razorpay account after installing frontend dependencies. The frontend render test uses the existing Vite and React packages.
+The tests use fixture credentials, an injected Razorpay transport, mocked database queries, and fake checkout callbacks. A standalone Express test binds to loopback and exercises the payment router with test authentication and raw body capture. The suite runs without a database or Razorpay account. The frontend render test uses the existing Vite and React packages.
 
 ## Payment HTTP interface
 
