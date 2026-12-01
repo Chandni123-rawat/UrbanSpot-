@@ -5,6 +5,9 @@ const { readAttempt, readVerification } = require("../Services/paymentRequest");
 const { verifiesCheckout, verifiesWebhook } = require("../Services/paymentSignature");
 const { settlePayment } = require("../Services/paymentSettlement");
 
+const paymentEvents = new Map([["payment.captured", "captured"], ["payment.failed", "failed"]]);
+const refundEvents = new Map([["refund.processed", "processed"], ["refund.failed", "failed"], ["refund.created", "pending"]]);
+
 function createPaymentController({
     db, transaction, bookingHandler, bookingError, positiveId, razorpay, keySecret,
     notifyBooking, reserveRefund, submitReservedRefund, webhookSecret, applyRefund,
@@ -191,16 +194,17 @@ function createPaymentController({
         } catch {
             throw bookingError(400, "Invalid Razorpay webhook payload.");
         }
-        const event = body?.event;
-        const paymentStatus = event === "payment.captured" ? "captured" : event === "payment.failed" ? "failed" : null;
-        const refundStatus = new Map([["refund.processed", "processed"], ["refund.failed", "failed"],
-            ["refund.created", "pending"]]).get(event);
+        if (typeof body?.event !== "string" || !body.event.trim()) {
+            throw bookingError(400, "Invalid Razorpay webhook event.");
+        }
+        const paymentStatus = paymentEvents.get(body.event);
+        const refundStatus = refundEvents.get(body.event);
         if (!paymentStatus && !refundStatus) return res.json({ received: true });
 
         const entity = body.payload?.[refundStatus ? "refund" : "payment"]?.entity;
         if (!isProviderId(entity?.id, refundStatus ? "refund" : "payment") ||
             !Number.isSafeInteger(entity.amount) || entity.amount <= 0 ||
-            (refundStatus ? !isProviderId(entity.payment_id, "payment") :
+            (refundStatus ? !isProviderId(entity.payment_id, "payment") || (entity.currency != null && entity.currency !== "INR") :
                 (!isProviderId(entity.order_id, "order") || entity.status !== paymentStatus || entity.currency !== "INR"))) {
             throw bookingError(400, "Invalid Razorpay event details.");
         }

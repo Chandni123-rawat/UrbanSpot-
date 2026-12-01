@@ -72,3 +72,13 @@ test("passes a matched refund to the refund service and rejects amounts above ca
     await assert.rejects(run(refund(1235)), { status: 409 });
     assert.deepEqual(seen, [[3, "processed"]]);
 });
+
+test("rejects a malformed signed event before querying for related payments", async () => {
+    const { run, calls } = fixture();
+    for (const malformed of [null, [], {}, { event: "" }, { event: "payment.captured" }, {
+        event: "refund.processed", payload: { refund: { entity: {
+            id: "rfnd_fixture", payment_id: "pay_fixture", amount: 100, currency: "USD",
+        } } },
+    }]) await assert.rejects(run(malformed), { status: 400 });
+    assert.deepEqual(calls, []);
+});
