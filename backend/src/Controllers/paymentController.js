@@ -1,7 +1,7 @@
 const { toInrPaise } = require("../Services/paymentAmount");
 const { isProviderId } = require("../Services/paymentIdentifiers");
 const { matchesPayment } = require("../Services/paymentEntity");
-const { readVerification } = require("../Services/paymentRequest");
+const { readAttempt, readVerification } = require("../Services/paymentRequest");
 const { verifiesCheckout } = require("../Services/paymentSignature");
 const { settlePayment } = require("../Services/paymentSettlement");
 
@@ -135,7 +135,28 @@ function createPaymentController({
         });
     });
 
-    return { createPayment, paymentHistory, verifyPayment };
+    const recordFailedAttempt = bookingHandler(async (req, res) => {
+        const bookingId = req.params.id;
+        const paymentId = readAttempt(req.body);
+        if (!positiveId(bookingId) || !paymentId) throw bookingError(400, "Invalid payment attempt.");
+        const { rows: [known] } = await db.query(
+            `SELECT p.razorpay_order_id, p.amount, p.currency FROM payments p JOIN bookings b ON b.id = p.booking_id
+             WHERE b.id = $1 AND b.seeker_id = $2 AND p.razorpay_order_id IS NOT NULL ORDER BY p.id DESC LIMIT 1`,
+            [bookingId, req.user.userId]
+        );
+        if (!known) throw bookingError(404, "Payment order not found.");
+        const entity = await razorpay.request(`/payments/${encodeURIComponent(paymentId)}`);
+        if (known.currency !== "INR" || !matchesPayment(entity, {
+            paymentId, orderId: known.razorpay_order_id, amount: checkoutAmount(known.amount),
+        })) throw bookingError(400, "Payment attempt does not match this order.");
+        if (entity.status !== "failed") {
+            return res.status(202).json({ message: "Payment status has not been reported as failed." });
+        }
+        await applyOwnedPayment(bookingId, req.user.userId, known.razorpay_order_id, entity);
+        return res.json({ message: "Failed payment recorded." });
+    });
+
+    return { createPayment, paymentHistory, verifyPayment, recordFailedAttempt };
 }
 
 module.exports = { createPaymentController };
