@@ -57,8 +57,14 @@ function createPaymentController({
                  VALUES ($1,$2,'PENDING','RAZORPAY',$3) RETURNING id, status, amount, razorpay_order_id`,
                 [booking.id, booking.amount, order.id]
             );
-            return { payment, amount, created: true };
+            const { rows: [hold] } = await client.query(
+                "SELECT expires_at IS NOT NULL AND expires_at <= clock_timestamp() AS expired FROM bookings WHERE id = $1",
+                [booking.id]
+            );
+            return { payment, amount, created: true, expired: hold.expired };
         });
+        // Keep the provider order associated with the booking even when checkout can no longer open.
+        if (result.expired) throw bookingError(409, "The booking is no longer awaiting payment.");
         const { payment, amount, created } = result;
         return res.status(created ? 201 : 200).json({
             payment: { id: payment.id, status: payment.status, amount: payment.amount },

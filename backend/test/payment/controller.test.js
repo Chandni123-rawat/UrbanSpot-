@@ -2,11 +2,11 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createPaymentController } = require("../../src/Controllers/paymentController");
 
-function fixture({ booking = { id: 7, status: "PENDING_PAYMENT", amount: "12.34" }, previous,
+function fixture({ booking = { id: 7, status: "PENDING_PAYMENT", amount: "12.34" }, previous, holdExpired = false,
     order = { id: "order_fixture", amount: 1234, currency: "INR" } } = {}) {
     const calls = [];
     const payment = { id: 3, status: "PENDING", amount: "12.34", razorpay_order_id: "order_fixture" };
-    const rows = [booking, previous, payment];
+    const rows = [booking, previous, payment, { expired: holdExpired }];
     const controller = createPaymentController({
         transaction: callback => callback({ query: async (sql, params) => {
             calls.push({ sql, params });
@@ -68,6 +68,14 @@ test("rejects malformed upstream orders before inserting payment records", async
     const { create, calls } = fixture({ order: null });
     await assert.rejects(create(), { status: 502 });
     assert.equal(calls.length, 3);
+});
+
+test("retains the order association when the hold expires during provider order creation", async () => {
+    const { create, calls, res } = fixture({ holdExpired: true });
+    await assert.rejects(create(), { status: 409 });
+    assert.match(calls[3].sql, /INSERT INTO payments/);
+    assert.match(calls[4].sql, /clock_timestamp/);
+    assert.equal(res.body, undefined);
 });
 
 test("scopes history to the booking seeker and distinguishes empty history from inaccessible bookings", async () => {
