@@ -235,8 +235,11 @@ function createPaymentController({
             if (!rowCount) return;
             if (!refundStatus) return applyPayment(client, known.booking_id, entity.order_id, entity);
             if (!applyRefund) throw bookingError(503, "Refund webhook processing is unavailable.");
-            await client.query("SELECT id FROM bookings WHERE id = $1 FOR UPDATE", [known.booking_id]);
-            const { rows: [payment] } = await client.query("SELECT * FROM payments WHERE id = $1 FOR UPDATE", [known.id]);
+            const { rows: [booking] } = await client.query("SELECT id FROM bookings WHERE id = $1 FOR UPDATE", [known.booking_id]);
+            if (!booking) throw bookingError(409, "Refund booking is unavailable.");
+            const { rows: [payment] } = await client.query(
+                "SELECT * FROM payments WHERE id = $1 AND booking_id = $2 FOR UPDATE", [known.id, booking.id]
+            );
             if (!payment || !["SUCCESS", "REFUNDED"].includes(payment.status) ||
                 payment.razorpay_payment_id !== entity.payment_id || payment.currency !== "INR" ||
                 entity.amount > checkoutAmount(payment.amount)) {

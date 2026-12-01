@@ -8,7 +8,7 @@ const payload = { event: "payment.captured", payload: { payment: { entity: {
     id: "pay_fixture", order_id: "order_fixture", amount: 1234, currency: "INR", status: "captured",
 } } } };
 
-function fixture({ known = true, duplicate = false, applyRefund } = {}) {
+function fixture({ known = true, duplicate = false, applyRefund, bookingExists = true } = {}) {
     const calls = [];
     const { razorpayWebhook } = createPaymentController({
         bookingHandler: handler => handler,
@@ -20,7 +20,7 @@ function fixture({ known = true, duplicate = false, applyRefund } = {}) {
             if (sql.startsWith("SELECT booking_id")) return { rows: known ? [{ booking_id: 7 }] : [] };
             if (sql.startsWith("SELECT id, booking_id")) return { rows: [{ id: 3, booking_id: 7 }] };
             if (sql.includes("INSERT INTO razorpay_webhook_events")) return { rowCount: duplicate ? 0 : 1 };
-            if (sql.includes("FROM bookings")) return { rows: [{ id: 7, status: "CONFIRMED" }] };
+            if (sql.includes("FROM bookings")) return { rows: bookingExists ? [{ id: 7, status: "CONFIRMED" }] : [] };
             if (sql.includes("SELECT * FROM payments")) return { rows: [{
                 id: 3, status: "SUCCESS", amount: "12.34", currency: "INR", razorpay_payment_id: "pay_fixture",
             }] };
@@ -81,4 +81,12 @@ test("rejects a malformed signed event before querying for related payments", as
         } } },
     }]) await assert.rejects(run(malformed), { status: 400 });
     assert.deepEqual(calls, []);
+});
+
+test("cannot dispatch a refund when its booking is no longer available to lock", async () => {
+    const { run, calls } = fixture({ bookingExists: false, applyRefund: async () => assert.fail("Unexpected refund dispatch") });
+    await assert.rejects(run({ event: "refund.processed", payload: { refund: { entity: {
+        id: "rfnd_fixture", payment_id: "pay_fixture", amount: 1234,
+    } } } }), { status: 409 });
+    assert.equal(calls.some(sql => sql.includes("SELECT * FROM payments")), false);
 });
