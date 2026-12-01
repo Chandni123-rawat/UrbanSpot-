@@ -2,12 +2,12 @@ const { toInrPaise } = require("../Services/paymentAmount");
 const { isProviderId } = require("../Services/paymentIdentifiers");
 const { matchesPayment } = require("../Services/paymentEntity");
 const { readAttempt, readVerification } = require("../Services/paymentRequest");
-const { verifiesCheckout } = require("../Services/paymentSignature");
+const { verifiesCheckout, verifiesWebhook } = require("../Services/paymentSignature");
 const { settlePayment } = require("../Services/paymentSettlement");
 
 function createPaymentController({
     db, transaction, bookingHandler, bookingError, positiveId, razorpay, keySecret,
-    notifyBooking, reserveRefund, submitReservedRefund,
+    notifyBooking, reserveRefund, submitReservedRefund, webhookSecret, applyRefund,
 }) {
     function checkoutAmount(amount) {
         try {
@@ -84,12 +84,12 @@ function createPaymentController({
         return res.set("Cache-Control", "no-store").json({ payments: record.payments });
     });
 
-    async function applyOwnedPayment(bookingId, seeker, orderId, entity) {
-        return transaction(async client => {
+    async function applyPayment(client, bookingId, orderId, entity, seeker) {
+            const bindings = seeker === undefined ? [bookingId] : [bookingId, seeker];
             const { rows: [booking] } = await client.query(
                 `SELECT b.*, ps.owner_id, b.expires_at IS NOT NULL AND b.expires_at <= clock_timestamp() AS expired
                  FROM bookings b JOIN parking_spaces ps ON ps.id = b.parking_space_id
-                 WHERE b.id = $1 AND b.seeker_id = $2 FOR UPDATE OF b`, [bookingId, seeker]
+                 WHERE b.id = $1 ${bindings.length === 2 ? "AND b.seeker_id = $2" : ""} FOR UPDATE OF b`, bindings
             );
             if (!booking) throw bookingError(404, "Booking not found.");
             const { rows: [payment] } = await client.query(
@@ -103,7 +103,6 @@ function createPaymentController({
             return settlePayment(client, booking, payment, entity, {
                 bookingError, notifyBooking, reserveRefund: submitReservedRefund ? reserveRefund : undefined,
             });
-        });
     }
 
     const verifyPayment = bookingHandler(async (req, res) => {
@@ -128,7 +127,7 @@ function createPaymentController({
             return res.status(202).json({ message: "Payment is authorized and awaiting capture." });
         }
 
-        const result = await applyOwnedPayment(bookingId, req.user.userId, orderId, entity);
+        const result = await transaction(client => applyPayment(client, bookingId, orderId, entity, req.user.userId));
         if (result.refund) await submitReservedRefund(result.refund);
         return res.json({
             booking: { id: result.booking.id, status: result.booking.status }, payment: { status: result.payment.status },
@@ -152,11 +151,66 @@ function createPaymentController({
         if (entity.status !== "failed") {
             return res.status(202).json({ message: "Payment status has not been reported as failed." });
         }
-        await applyOwnedPayment(bookingId, req.user.userId, known.razorpay_order_id, entity);
+        await transaction(client => applyPayment(client, bookingId, known.razorpay_order_id, entity, req.user.userId));
         return res.json({ message: "Failed payment recorded." });
     });
 
-    return { createPayment, paymentHistory, verifyPayment, recordFailedAttempt };
+    const razorpayWebhook = bookingHandler(async (req, res) => {
+        if (!webhookSecret) throw bookingError(503, "Payment webhook is unavailable.");
+        if (!verifiesWebhook(webhookSecret, req.rawBody, req.get("x-razorpay-signature"))) {
+            throw bookingError(400, "Invalid Razorpay webhook signature.");
+        }
+        const eventId = req.get("x-razorpay-event-id");
+        if (typeof eventId !== "string" || !eventId.trim() || eventId.length > 200) {
+            throw bookingError(400, "Missing or invalid Razorpay event ID.");
+        }
+        let body;
+        try {
+            body = JSON.parse(req.rawBody.toString("utf8"));
+        } catch {
+            throw bookingError(400, "Invalid Razorpay webhook payload.");
+        }
+        const event = body?.event;
+        const paymentStatus = event === "payment.captured" ? "captured" : event === "payment.failed" ? "failed" : null;
+        const refundStatus = new Map([["refund.processed", "processed"], ["refund.failed", "failed"],
+            ["refund.created", "pending"]]).get(event);
+        if (!paymentStatus && !refundStatus) return res.json({ received: true });
+
+        const entity = body.payload?.[refundStatus ? "refund" : "payment"]?.entity;
+        if (!isProviderId(entity?.id, refundStatus ? "refund" : "payment") ||
+            !Number.isSafeInteger(entity.amount) || entity.amount <= 0 ||
+            (refundStatus ? !isProviderId(entity.payment_id, "payment") :
+                (!isProviderId(entity.order_id, "order") || entity.status !== paymentStatus || entity.currency !== "INR"))) {
+            throw bookingError(400, "Invalid Razorpay event details.");
+        }
+
+        const result = await transaction(async client => {
+            const { rows: [known] } = refundStatus
+                ? await client.query(
+                    "SELECT id, booking_id FROM payments WHERE razorpay_payment_id = $1 AND status IN ('SUCCESS','REFUNDED')",
+                    [entity.payment_id]
+                )
+                : await client.query("SELECT booking_id FROM payments WHERE razorpay_order_id = $1", [entity.order_id]);
+            // Leave unmatched events unclaimed so a later delivery can be processed.
+            if (!known) return;
+            const { rowCount } = await client.query(
+                "INSERT INTO razorpay_webhook_events(event_id) VALUES ($1) ON CONFLICT DO NOTHING", [eventId]
+            );
+            if (!rowCount) return;
+            if (!refundStatus) return applyPayment(client, known.booking_id, entity.order_id, entity);
+            if (!applyRefund) throw bookingError(503, "Refund webhook processing is unavailable.");
+            await client.query("SELECT id FROM bookings WHERE id = $1 FOR UPDATE", [known.booking_id]);
+            const { rows: [payment] } = await client.query("SELECT * FROM payments WHERE id = $1 FOR UPDATE", [known.id]);
+            if (!payment || payment.razorpay_payment_id !== entity.payment_id) {
+                throw bookingError(409, "Refund does not match the captured payment.");
+            }
+            await applyRefund(client, payment, { ...entity, status: refundStatus });
+        });
+        if (result?.refund) await submitReservedRefund(result.refund);
+        return res.json({ received: true });
+    });
+
+    return { createPayment, paymentHistory, verifyPayment, recordFailedAttempt, razorpayWebhook };
 }
 
 module.exports = { createPaymentController };
