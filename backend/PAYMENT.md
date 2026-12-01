@@ -24,6 +24,13 @@ The paths below assume the payment router is mounted at `/api/payments`. Use the
 
 The frontend payment page receives the booking ID, a stable API client with the supplied `get` and `post` methods, and an optional booking-confirmation callback. The feature router can provide the ID and translate the callback to booking navigation when the shared route is available.
 
+## Settlement and recovery
+
+- Browser verification looks up the order by booking and seeker before validating the HMAC against the stored order ID. It checks the Razorpay payment's ID, order, amount, and currency before interpreting its status. An authorized payment returns `202` without confirming the booking.
+- Captures and failed attempts lock the booking before locking its payment. The attempt upsert checks which order owns the provider payment ID. A replay of the settled payment leaves the booking and payment unchanged, and a competing capture is rejected.
+- A late capture reserves a refund within the settlement transaction and submits it after commit. If submission fails, the settled response is preserved and a sanitized warning is logged. A recovery process must reconcile the existing reservation with Razorpay before attempting another submission.
+- The checkout page can retry verification with the same signed payment details after a timeout or network interruption. The signed details stay in memory and are cleared on teardown. The page keeps new checkout disabled while the result is uncertain.
+
 ## Integration dependencies
 
 - **HTTP and identity.** Confirm the Express mount and authenticated booking-seeker identity with the application and accounts contributors. Verify routes using real authentication middleware once available.
@@ -32,5 +39,7 @@ The frontend payment page receives the booking ID, a stable API client with the 
 - **Webhooks.** Preserve the exact request bytes for verification and keep the webhook signing secret separate from the Razorpay API key secret. Keep secrets server-side.
 - **Refunds.** Confirm the cancellation authorization policy and the refund reservation and reconciliation contracts before enabling submissions. An upstream timeout leaves the result uncertain and requires reconciliation before retrying.
 - **Checkout.** Confirm the frontend router, API client, booking response, and navigation contracts before registering the payment page. Use Razorpay Test Mode with automatic capture for any approved sandbox exercise.
+
+The accounts branch assigns an integer `req.user.userId`. The admin integration branch anticipates `/api/payments` and renders the payment page under `/payment/:id` without passing props. Its shared entry points need a composition change to provide the dependencies above, including the payment page props and case-correct module paths. The fetched branches still have an empty `backend/database.sql` and lack the booking transaction and refund service implementations needed to verify these contracts.
 
 The modules currently run in isolation. Real PostgreSQL locking, signed webhook delivery through the shared Express parser, and navigation through the application router still depend on these integration contracts.
