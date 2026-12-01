@@ -51,6 +51,17 @@ test("returns the existing matching order without another provider call", async 
     assert.equal(res.body.razorpay.orderId, "order_existing");
 });
 
+test("does not expose checkout for orders that are already settled", async () => {
+    for (const status of ["SUCCESS", "REFUNDED"]) {
+        const { create, calls, res } = fixture({ previous: {
+            id: 3, status, currency: "INR", amount: "12.34", razorpay_order_id: "order_existing",
+        } });
+        await assert.rejects(create(), { status: 409 });
+        assert.equal(calls.length, 2);
+        assert.equal(res.body, undefined);
+    }
+});
+
 test("rejects invalid IDs, inaccessible bookings and invalid amounts before calling Razorpay", async () => {
     for (const [setup, id, status, callsExpected] of [
         [{}, "0", 400, 0],

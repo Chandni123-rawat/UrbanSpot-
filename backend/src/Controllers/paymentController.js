@@ -39,6 +39,9 @@ function createPaymentController({
                  WHERE booking_id = $1 AND razorpay_order_id IS NOT NULL ORDER BY id DESC LIMIT 1`, [booking.id]
             );
             if (previous) {
+                if (!["PENDING", "FAILED"].includes(previous.status)) {
+                    throw bookingError(409, "The existing payment cannot be opened in Checkout.");
+                }
                 if (!isProviderId(previous.razorpay_order_id, "order") ||
                     previous.currency !== "INR" || checkoutAmount(previous.amount) !== amount) {
                     throw bookingError(409, "The existing order does not match the booking total.");
