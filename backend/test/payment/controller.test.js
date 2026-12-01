@@ -1,0 +1,71 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { createPaymentController } = require("../../src/Controllers/paymentController");
+
+function fixture({ booking = { id: 7, status: "PENDING_PAYMENT", amount: "12.34" }, previous,
+    order = { id: "order_fixture", amount: 1234, currency: "INR" } } = {}) {
+    const calls = [];
+    const payment = { id: 3, status: "PENDING", amount: "12.34", razorpay_order_id: "order_fixture" };
+    const rows = [booking, previous, payment];
+    const controller = createPaymentController({
+        transaction: callback => callback({ query: async (sql, params) => {
+            calls.push({ sql, params });
+            return { rows: [rows.shift()] };
+        } }),
+        bookingHandler: handler => handler,
+        bookingError: (status, message) => Object.assign(new Error(message), { status }),
+        positiveId: id => id === "7",
+        razorpay: { keyId: "rzp_test_fixture", request: async (path, options) => {
+            calls.push({ path, options });
+            return order;
+        } },
+    });
+    const res = {
+        status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return this; },
+    };
+    return { calls, res, create: (id = "7") => controller.createPayment({
+        params: { id }, user: { userId: 4 }, body: { amount: 1 },
+    }, res) };
+}
+
+test("creates checkout from the stored booking amount with the supplied response contract", async () => {
+    const { create, calls, res } = fixture();
+    await create();
+    assert.deepEqual(calls[0].params, ["7", 4]);
+    assert.equal(calls[2].options.body.amount, 1234);
+    assert.equal(res.code, 201);
+    assert.deepEqual(res.body, {
+        payment: { id: 3, status: "PENDING", amount: "12.34" },
+        razorpay: { keyId: "rzp_test_fixture", orderId: "order_fixture", amount: 1234, currency: "INR" },
+    });
+});
+
+test("returns the existing matching order without another provider call", async () => {
+    const { create, calls, res } = fixture({ previous: {
+        id: 3, status: "PENDING", currency: "INR", amount: "12.34", razorpay_order_id: "order_existing",
+    } });
+    await create();
+    assert.equal(calls.length, 2);
+    assert.equal(res.code, 200);
+    assert.equal(res.body.razorpay.orderId, "order_existing");
+});
+
+test("rejects invalid IDs, inaccessible bookings and invalid amounts before calling Razorpay", async () => {
+    for (const [setup, id, status, callsExpected] of [
+        [{}, "0", 400, 0],
+        [{ booking: null }, "7", 404, 1],
+        [{ booking: { id: 7, status: "PENDING_PAYMENT", expired: true } }, "7", 409, 1],
+        [{ booking: { id: 7, status: "PENDING_PAYMENT", amount: "0.99" } }, "7", 409, 1],
+    ]) {
+        const { create, calls } = fixture(setup);
+        await assert.rejects(create(id), { status });
+        assert.equal(calls.length, callsExpected);
+    }
+});
+
+test("rejects malformed upstream orders before inserting payment records", async () => {
+    const { create, calls } = fixture({ order: null });
+    await assert.rejects(create(), { status: 502 });
+    assert.equal(calls.length, 3);
+});
