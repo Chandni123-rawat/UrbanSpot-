@@ -32,12 +32,13 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
         try {
             const result = await api.post(`${path}/verify`, verification, options);
             if (!active()) return;
+            const sameBooking = String(result.data?.booking?.id) === String(id);
             if (result.status === 202) {
                 update("pending", "Payment is authorized and awaiting capture.");
-            } else if (result.data?.payment?.status === "FAILED") {
+            } else if (sameBooking && result.data?.payment?.status === "FAILED") {
                 verification = undefined;
                 update("error", "Payment was unsuccessful.");
-            } else if (result.data?.booking?.status === "CONFIRMED") {
+            } else if (sameBooking && result.data.booking.status === "CONFIRMED" && result.data.payment?.status === "SUCCESS") {
                 verification = undefined;
                 update("success", "Payment verified.");
             } else {

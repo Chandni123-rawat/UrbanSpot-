@@ -61,7 +61,7 @@ test("records failed attempts and ignores callbacks after disposal", async () =>
 test("keeps an interrupted verification pending and reports a confirmed payment", async () => {
     for (const [verify, phase] of [
         [async () => { throw new Error("offline"); }, "pending"],
-        [async () => ({ status: 200, data: { booking: { status: "CONFIRMED" } } }), "success"],
+        [async () => ({ status: 200, data: { booking: { id: 7, status: "CONFIRMED" }, payment: { status: "SUCCESS" } } }), "success"],
     ]) {
         const { session, states, instances } = fixture(verify);
         await session.open();
@@ -90,7 +90,7 @@ test("rechecks the same signed payment after a network failure without opening n
     let calls = 0;
     const { session, states, instances, requests } = fixture(async () => {
         if (++calls === 1) throw new Error("offline");
-        return { status: 200, data: { booking: { status: "CONFIRMED" } } };
+        return { status: 200, data: { booking: { id: 7, status: "CONFIRMED" }, payment: { status: "SUCCESS" } } };
     });
     await session.open();
     const signed = { razorpay_order_id: "order_fixture", razorpay_payment_id: "pay_fixture", razorpay_signature: "fixture" };
@@ -119,4 +119,19 @@ test("aborts the session and releases checkout even when SDK teardown throws", a
     assert.equal(closes, 1);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].options.signal.aborted, true);
+});
+
+test("keeps checkout locked when a verification response belongs to another booking or omits its payment status", async () => {
+    for (const data of [
+        { booking: { id: 8, status: "CONFIRMED" }, payment: { status: "SUCCESS" } },
+        { booking: { id: 8, status: "PENDING_PAYMENT" }, payment: { status: "FAILED" } },
+        { booking: { id: 7, status: "CONFIRMED" } },
+    ]) {
+        const { session, states, instances } = fixture(async () => ({ status: 200, data }));
+        await session.open();
+        await instances[0].options.handler({});
+        await session.open();
+        assert.equal(states.at(-1).phase, "pending");
+        assert.equal(instances.length, 1);
+    }
 });
