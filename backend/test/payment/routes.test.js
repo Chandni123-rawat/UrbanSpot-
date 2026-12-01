@@ -8,9 +8,11 @@ test("registers authentication before the booking-scoped handlers", () => {
     const authenticate = () => {};
     const createPayment = () => {};
     const paymentHistory = () => {};
-    const controller = { createPayment, paymentHistory };
+    const verifyPayment = () => {};
+    const controller = { createPayment, paymentHistory, verifyPayment };
     assert.equal(createPaymentRoutes({ Router: () => router, authenticate, controller }), router);
     assert.deepEqual(registrations, [
         ["/:id/history", authenticate, paymentHistory], ["/:id/create", authenticate, createPayment],
+        ["/:id/verify", authenticate, verifyPayment],
     ]);
 });
