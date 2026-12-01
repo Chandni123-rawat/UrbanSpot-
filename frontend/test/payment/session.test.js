@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createPaymentSession } from "../../src/Services/paymentSession.js";
+
+function fixture(verify = async () => ({ status: 202 })) {
+    const states = [], requests = [];
+    const instances = [];
+    class Checkout {
+        constructor(options) { this.options = options; instances.push(this); }
+        on(event, callback) { assert.equal(event, "payment.failed"); this.fail = callback; }
+        open() {}
+        close() { this.options.modal.ondismiss(); }
+    }
+    const api = { async post(path, body, options) {
+        requests.push({ path, body, options });
+        if (path.endsWith("/create")) return { data: { razorpay: {
+            keyId: "rzp_test_fixture", orderId: "order_fixture", amount: 1234, currency: "INR",
+        } } };
+        if (path.endsWith("/verify")) return verify();
+    } };
+    const session = createPaymentSession({ api, id: "7", onState: state => states.push(state), loadCheckout: async () => Checkout });
+    return { session, states, requests, instances };
+}
+
+test("guards duplicate checkout and allows reopening after dismissal", async () => {
+    const { session, states, requests, instances } = fixture();
+    await Promise.all([session.open(), session.open()]);
+    assert.equal(requests.length, 1);
+    instances[0].options.modal.ondismiss();
+    assert.equal(states.at(-1).phase, "cancelled");
+    await session.open();
+    await instances[0].options.handler({});
+    assert.equal(requests.length, 2);
+    assert.equal(states.at(-1).phase, "checkout");
+});
+
+test("dismissal cannot release verification or pending capture", async () => {
+    const { session, states, requests, instances } = fixture();
+    await session.open();
+    const verification = instances[0].options.handler({ razorpay_payment_id: "pay_fixture" });
+    instances[0].options.modal.ondismiss();
+    await verification;
+    await session.open();
+    assert.equal(states.at(-1).phase, "pending");
+    assert.equal(requests.length, 2);
+});
+
+test("records failed attempts and ignores callbacks after disposal", async () => {
+    const { session, states, requests, instances } = fixture();
+    await session.open();
+    const checkout = instances[0];
+    checkout.fail({ error: { metadata: { payment_id: "pay_fixture" } } });
+    assert.deepEqual(requests[1].body, { paymentId: "pay_fixture" });
+    session.close();
+    await checkout.options.handler({});
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].options.signal.aborted, true);
+    assert.equal(states.at(-1).phase, "checkout");
+});
+
+test("keeps an interrupted verification pending and reports a confirmed payment", async () => {
+    for (const [verify, phase] of [
+        [async () => { throw new Error("offline"); }, "pending"],
+        [async () => ({ status: 200, data: { booking: { status: "CONFIRMED" } } }), "success"],
+    ]) {
+        const { session, states, instances } = fixture(verify);
+        await session.open();
+        await instances[0].options.handler({});
+        assert.equal(states.at(-1).phase, phase);
+    }
+});
