@@ -153,6 +153,7 @@ function createPaymentController({
             throw bookingError(400, "Invalid Razorpay payment signature.");
         }
         const entity = await razorpay.request(`/payments/${encodeURIComponent(paymentId)}`);
+        if (entity?.id !== paymentId) throw bookingError(502, "Razorpay returned an unexpected payment.");
         if (known.currency !== "INR" || !matchesPayment(entity, {
             paymentId, orderId: known.razorpay_order_id, amount: checkoutAmount(known.amount),
         })) throw bookingError(400, "Payment details do not match the booking order.");

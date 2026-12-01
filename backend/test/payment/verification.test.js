@@ -73,6 +73,14 @@ test("returns 202 only for matching authorized payments", async () => {
     assert.equal(invalid.calls.length, 1);
 });
 
+test("classifies a different provider payment ID as an upstream error before settlement", async () => {
+    for (const provider of [null, { ...entity, id: "pay_other" }]) {
+        const invalid = fixture({ provider });
+        await assert.rejects(invalid.verify(), { status: 502, message: "Razorpay returned an unexpected payment." });
+        assert.deepEqual(invalid.calls, ["/payments/pay_fixture"]);
+    }
+});
+
 test("does not reapply confirmation or overwrite another payment's attempt", async () => {
     const replay = fixture({ locked: { ...payment, status: "SUCCESS", razorpay_payment_id: entity.id } });
     await replay.verify();
