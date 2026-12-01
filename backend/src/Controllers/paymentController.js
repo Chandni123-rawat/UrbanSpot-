@@ -10,7 +10,7 @@ const refundEvents = new Map([["refund.processed", "processed"], ["refund.failed
 
 function createPaymentController({
     db, transaction, bookingHandler, bookingError, positiveId, razorpay, keySecret,
-    notifyBooking, reserveRefund, submitReservedRefund, webhookSecret, applyRefund,
+    notifyBooking, reserveRefund, submitReservedRefund, webhookSecret, applyRefund, logger = console,
 }) {
     function requireSeeker(req) {
         const userId = req.user?.userId;
@@ -127,6 +127,16 @@ function createPaymentController({
             });
     }
 
+    async function submitRefundAfterCommit(result) {
+        if (!result?.refund) return;
+        try {
+            await submitReservedRefund(result.refund);
+        } catch {
+            // Payment settlement already committed. Recovery must inspect the existing refund reservation.
+            logger.warn("Reserved Razorpay refund submission failed after payment settlement.");
+        }
+    }
+
     const verifyPayment = bookingHandler(async (req, res) => {
         const seeker = requireSeeker(req);
         const bookingId = req.params.id;
@@ -151,7 +161,7 @@ function createPaymentController({
         }
 
         const result = await transaction(client => applyPayment(client, bookingId, orderId, entity, seeker));
-        if (result.refund) await submitReservedRefund(result.refund);
+        await submitRefundAfterCommit(result);
         return res.json({
             booking: { id: result.booking.id, status: result.booking.status }, payment: { status: result.payment.status },
         });
@@ -233,7 +243,7 @@ function createPaymentController({
             }
             await applyRefund(client, payment, { ...entity, status: refundStatus });
         });
-        if (result?.refund) await submitReservedRefund(result.refund);
+        await submitRefundAfterCommit(result);
         return res.json({ received: true });
     });
 

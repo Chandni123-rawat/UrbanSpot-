@@ -8,15 +8,17 @@ const payment = { id: 3, status: "PENDING", amount: "12.34", currency: "INR", ra
 const entity = { id: "pay_fixture", order_id: "order_fixture", amount: 1234, currency: "INR", status: "captured" };
 const signature = createHmac("sha256", secret).update("order_fixture|pay_fixture").digest("hex");
 
-function fixture({ provider = entity, known = payment, locked = payment, attemptCount = 1 } = {}) {
+function fixture({ provider = entity, known = payment, locked = payment, attemptCount = 1, expired = false,
+    reserveRefund, submitReservedRefund, logger } = {}) {
     const calls = [];
-    const booking = { id: 7, status: "PENDING_PAYMENT", seeker_id: 4, owner_id: 5 };
+    const booking = { id: 7, status: "PENDING_PAYMENT", seeker_id: 4, owner_id: 5, expired };
     const controller = createPaymentController({
         db: { query: async (_sql, params) => {
             assert.deepEqual(params, ["7", 4, "order_fixture"]);
             return { rows: known ? [known] : [] };
         } },
-        transaction: callback => callback({ query: async (sql) => {
+        transaction: async callback => {
+            const result = await callback({ query: async (sql) => {
             calls.push(sql);
             if (sql.includes("FROM bookings")) return { rows: [booking] };
             if (sql.includes("SELECT * FROM payments")) return { rows: [locked] };
@@ -24,13 +26,17 @@ function fixture({ provider = entity, known = payment, locked = payment, attempt
             if (sql.includes("UPDATE payments")) return { rows: [{ ...payment, status: "SUCCESS" }] };
             if (sql.includes("UPDATE bookings")) return { rows: [{ ...booking, status: "CONFIRMED" }] };
             throw new Error("Unexpected query");
-        } }),
+            } });
+            calls.push("commit");
+            return result;
+        },
         bookingHandler: handler => handler,
         bookingError: (status, message) => Object.assign(new Error(message), { status }),
         positiveId: id => id === "7",
         razorpay: { request: async path => { calls.push(path); return provider; } },
         keySecret: secret,
         notifyBooking: async (_client, _id, event) => calls.push(event),
+        reserveRefund, submitReservedRefund, logger,
     });
     const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
     return { calls, res, verify: (signed = signature) => controller.verifyPayment({
@@ -45,7 +51,7 @@ test("verifies captured payment and returns confirmed booking", async () => {
     await verify();
     assert.equal(calls[0], "/payments/pay_fixture");
     assert.deepEqual(res.body, { booking: { id: 7, status: "CONFIRMED" }, payment: { status: "SUCCESS" } });
-    assert.deepEqual(calls.slice(-2), ["confirmed", "payment-success"]);
+    assert.deepEqual(calls.slice(-3), ["confirmed", "payment-success", "commit"]);
 });
 
 test("rejects foreign orders and bad HMACs before contacting the provider", async () => {
@@ -85,8 +91,27 @@ test("a repeat failure for the same attempt does not rewrite the payment or noti
     assert.deepEqual(repeated.res.body, {
         booking: { id: 7, status: "PENDING_PAYMENT" }, payment: { status: "FAILED" },
     });
-    assert.equal(repeated.calls.length, 4);
+    assert.equal(repeated.calls.length, 5);
     assert.equal(repeated.calls.some(call => call.includes("UPDATE payments")), false);
+});
+
+test("keeps the committed late-payment response when reserved refund submission fails", async () => {
+    const warnings = [];
+    const refunds = [];
+    const late = fixture({
+        expired: true,
+        reserveRefund: async (_client, paid) => paid,
+        submitReservedRefund: async refund => {
+            assert.equal(late.calls.at(-1), "commit");
+            refunds.push(refund.id);
+            throw new Error("private provider response");
+        },
+        logger: { warn: message => warnings.push(message) },
+    });
+    await late.verify();
+    assert.deepEqual(refunds, [3]);
+    assert.deepEqual(late.res.body, { booking: { id: 7, status: "EXPIRED" }, payment: { status: "SUCCESS" } });
+    assert.deepEqual(warnings, ["Reserved Razorpay refund submission failed after payment settlement."]);
 });
 
 test("customer handlers fail closed when authentication supplies no valid seeker", async () => {
