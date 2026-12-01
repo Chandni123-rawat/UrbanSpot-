@@ -15,6 +15,7 @@ test("renders an accessible loading state before booking data arrives", async ()
         const html = renderToStaticMarkup(createElement(Payment, { id: "7", api: {} }));
         assert.match(html, /href="\/booking\/7"/);
         assert.match(html, /role="status">Loading payment information/);
+        assert.match(html, /class="payment-feedback" role="status"><\/div>/);
         assert.doesNotMatch(html, /<button/);
     } finally {
         await server.close();

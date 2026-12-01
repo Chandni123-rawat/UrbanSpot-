@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { pollPaymentBooking } from "../Services/paymentPolling.js";
 import { createPaymentSession } from "../Services/paymentSession.js";
 import { watchPaymentExpiry } from "../Services/paymentExpiry.js";
+import "./payment.css";
 
 const confirmedStatuses = ["CONFIRMED", "ACTIVE", "COMPLETED"];
 const canOpen = ["ready", "cancelled", "error"];
@@ -66,7 +67,7 @@ function BookingPayment({ id, api, onConfirmed }) {
         Number.isFinite(Number(amount));
     const expiry = holdExpiresAt ? new Date(holdExpiresAt) : null;
 
-    return <main className="booking-page">
+    return <main className="booking-page payment-page">
         <a href={bookingPath}>← Booking details</a>
         <h1>Parking payment</h1>
         {pollError && <p role="status">{pollError}</p>}
@@ -85,7 +86,7 @@ function BookingPayment({ id, api, onConfirmed }) {
             {awaitingPayment ? <>
                 <p>Razorpay Test Mode</p>
                 {holdExpired && <p role="status">The payment hold has expired. Check your booking for updates.</p>}
-                <button ref={payButton} className="primary" type="button"
+                <div className="payment-actions"><button ref={payButton} className="primary" type="button"
                     disabled={holdExpired || !hasAmount || !canOpen.includes(checkout.phase)}
                     onClick={() => {
                         if (expiry && expiry.getTime() <= Date.now()) {
@@ -99,12 +100,14 @@ function BookingPayment({ id, api, onConfirmed }) {
                 {checkout.canRetryVerification && <button type="button"
                     onClick={() => { void session.current?.retryVerification(); }}>
                     Check payment status
-                </button>}
+                </button>}</div>
             </> : <p>{confirmedStatuses.includes(booking.status)
                 ? "Your booking is confirmed."
                 : `This booking is ${booking.status.toLowerCase().replaceAll("_", " ")}.`}</p>}
         </section>}
-        {booking && awaitingPayment && checkout.message &&
-            <p role={checkout.phase === "error" ? "alert" : "status"}>{checkout.message}</p>}
+        <div className="payment-feedback" role="status">
+            {awaitingPayment && checkout.phase !== "error" && checkout.message}
+        </div>
+        {awaitingPayment && checkout.phase === "error" && <p role="alert">{checkout.message}</p>}
     </main>;
 }

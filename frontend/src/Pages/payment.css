@@ -1,0 +1,46 @@
+.payment-page {
+    box-sizing: border-box;
+    inline-size: min(100%, 48rem);
+    margin-inline: auto;
+    padding: clamp(1rem, 4vw, 2rem);
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+.payment-page .booking-panel {
+    border: 1px solid var(--border, GrayText);
+    border-radius: 1rem;
+    padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.payment-page .booking-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 1rem;
+}
+
+.payment-page dd {
+    margin-inline-start: 0;
+}
+
+.payment-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .75rem;
+}
+
+.payment-actions button {
+    min-block-size: 2.75rem;
+    max-inline-size: 100%;
+    padding: .5rem .85rem;
+    font: inherit;
+}
+
+.payment-page :is(button, a):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.payment-feedback:not(:empty) {
+    margin-block-start: 1rem;
+}
