@@ -29,6 +29,7 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
         const current = generation;
         const active = () => !abort.signal.aborted && generation === current;
         update("verifying", "Checking payment with Razorpay…");
+        disposeCheckout();
         try {
             const result = await api.post(`${path}/verify`, verification, options);
             if (!active()) return;

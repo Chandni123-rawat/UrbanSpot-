@@ -151,3 +151,18 @@ test("holds checkout pending without submitting or retrying malformed SDK callba
         assert.equal(states.at(-1).canRetryVerification, false);
     }
 });
+
+test("releases the old checkout before a confirmed failure permits another attempt", async () => {
+    let closed = 0;
+    const { session, requests, instances, states } = fixture(async () => ({
+        status: 200, data: { booking: { id: 7, status: "PENDING_PAYMENT" }, payment: { status: "FAILED" } },
+    }), undefined, () => { closed++; });
+    await session.open();
+    await instances[0].options.handler(signed);
+    assert.equal(closed, 1);
+    assert.equal(states.at(-1).phase, "error");
+    await session.open();
+    await instances[0].options.handler(signed);
+    assert.equal(instances.length, 2);
+    assert.equal(requests.length, 3);
+});
