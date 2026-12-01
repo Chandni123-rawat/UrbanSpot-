@@ -15,7 +15,7 @@ test("serves authenticated payment routes and verifies raw webhook bodies over H
     const controller = createPaymentController({
         db: { query: async (sql, values) => {
             dbCalls.push(values);
-            return { rows: sql.includes("AS payments") ? [{ payments: [] }] : [] };
+            return { rows: sql.includes("LEFT JOIN payments") ? [{ id: null }] : [] };
         } },
         razorpay: { request: async () => { providerCalls++; } },
         transaction: async callback => {

@@ -90,21 +90,16 @@ function createPaymentController({
     const paymentHistory = bookingHandler(async (req, res) => {
         const seeker = requireSeeker(req);
         if (!positiveId(req.params.id)) throw bookingError(400, "Invalid booking ID.");
-        const { rows: [record] } = await db.query(
-            `SELECT COALESCE((
-                SELECT json_agg(p ORDER BY p.id DESC)
-                FROM (
-                    SELECT p.id, p.amount::text AS amount, p.currency, p.status, p.refund_status,
-                           p.razorpay_order_id, p.razorpay_payment_id, p.created_at,
-                           COALESCE((SELECT json_agg(a ORDER BY a.recorded_at DESC, a.provider_payment_id)
-                                     FROM razorpay_payment_attempts a WHERE a.payment_id = p.id), '[]') AS attempts
-                    FROM payments p WHERE p.booking_id = b.id
-                ) p
-            ), '[]') AS payments
-            FROM bookings b WHERE b.id = $1 AND b.seeker_id = $2`, [req.params.id, seeker]
+        const { rows } = await db.query(
+            `SELECT p.id, p.amount, p.currency, p.status, p.refund_status, p.razorpay_order_id, p.razorpay_payment_id,
+                    p.created_at, COALESCE((SELECT json_agg(a ORDER BY a.recorded_at DESC)
+                        FROM razorpay_payment_attempts a WHERE a.payment_id = p.id), '[]') AS attempts
+             FROM bookings b LEFT JOIN payments p ON p.booking_id = b.id
+             WHERE b.id = $1 AND b.seeker_id = $2 ORDER BY p.id DESC`, [req.params.id, seeker]
         );
-        if (!record) throw bookingError(404, "Booking not found.");
-        return res.set("Cache-Control", "no-store").json({ payments: record.payments });
+        if (!rows.length) throw bookingError(404, "Booking not found.");
+        // The left-join placeholder distinguishes an owned booking with no payments from a missing booking.
+        return res.set("Cache-Control", "no-store").json({ payments: rows[0].id === null ? [] : rows });
     });
 
     async function applyPayment(client, bookingId, orderId, entity, seeker) {

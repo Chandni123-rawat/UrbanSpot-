@@ -90,7 +90,8 @@ test("retains the order association when the hold expires during provider order 
 });
 
 test("scopes history to the booking seeker and distinguishes empty history from inaccessible bookings", async () => {
-    for (const row of [{ payments: [] }, undefined]) {
+    const payment = { id: 3, amount: "12.34", created_at: new Date("2026-01-01T00:00:00Z"), attempts: [] };
+    for (const row of [{ id: null }, payment, undefined]) {
         const history = createPaymentController({
             db: { query: async (sql, params) => {
                 assert.match(sql, /b\.seeker_id = \$2/);
@@ -104,7 +105,7 @@ test("scopes history to the booking seeker and distinguishes empty history from 
         const req = { params: { id: "7" }, user: { userId: 4 } };
         const res = {
             set(name, value) { assert.deepEqual([name, value], ["Cache-Control", "no-store"]); return this; },
-            json(body) { assert.deepEqual(body, { payments: [] }); },
+            json(body) { assert.deepEqual(body, { payments: row.id === null ? [] : [payment] }); },
         };
         if (row) await history(req, res);
         else await assert.rejects(history(req, res), { status: 404 });
