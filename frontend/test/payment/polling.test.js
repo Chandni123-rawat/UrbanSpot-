@@ -5,7 +5,7 @@ import { pollPaymentBooking } from "../../src/Services/paymentPolling.js";
 function fixture(get) {
     const bookings = [], errors = [], timers = new Map();
     let nextTimer = 0;
-    const stop = pollPaymentBooking({
+    const { stop, refresh } = pollPaymentBooking({
         api: { get }, id: "7", onBooking: booking => bookings.push(booking),
         onError: (message, unavailable = false) => errors.push({ message, unavailable }),
         clock: {
@@ -13,7 +13,7 @@ function fixture(get) {
             clearTimeout(id) { timers.delete(id); },
         },
     });
-    return { bookings, errors, timers, stop, tick: async () => {
+    return { bookings, errors, timers, stop, refresh, tick: async () => {
         const [id, callback] = timers.entries().next().value;
         timers.delete(id);
         await callback();
@@ -29,6 +29,21 @@ test("does not schedule another poll until the current request completes", async
     assert.equal(state.timers.size, 1);
     state.stop();
     assert.equal(state.timers.size, 0);
+});
+
+test("can refresh confirmed checkout immediately without overlapping a booking poll", async () => {
+    let calls = 0;
+    const state = fixture(async () => ({ data: { booking: {
+        id: 7, status: ++calls === 1 ? "PENDING_PAYMENT" : "CONFIRMED",
+    } } }));
+    await Promise.resolve();
+    assert.equal(state.timers.size, 1);
+    await Promise.all([state.refresh(), state.refresh()]);
+    assert.equal(calls, 2);
+    assert.equal(state.bookings.at(-1).status, "CONFIRMED");
+    assert.equal(state.timers.size, 0);
+    await state.refresh();
+    assert.equal(calls, 2);
 });
 
 test("recovers from a transient failure and stops after a terminal booking state", async () => {

@@ -22,9 +22,14 @@ function BookingPayment({ id, api, onConfirmed }) {
     const confirmation = useRef(null);
 
     useEffect(() => {
-        const current = createPaymentSession({ api, id, onState: setCheckout });
+        const current = createPaymentSession({
+            api, id, onState(state) {
+                setCheckout(state);
+                if (state.phase === "success") void polling.refresh();
+            },
+        });
         session.current = current;
-        const stopPolling = pollPaymentBooking({
+        const polling = pollPaymentBooking({
             api, id, onError(message, unavailable) {
                 setPollError(message);
                 if (unavailable) {
@@ -39,7 +44,7 @@ function BookingPayment({ id, api, onConfirmed }) {
             },
         });
         return () => {
-            stopPolling();
+            polling.stop();
             current.close();
             session.current = null;
         };
