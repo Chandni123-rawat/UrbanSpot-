@@ -11,8 +11,13 @@ test("serves authenticated payment routes and verifies raw webhook bodies over H
     const secret = "http-webhook-fixture";
     const dbCalls = [];
     let webhookTransactions = 0;
+    let providerCalls = 0;
     const controller = createPaymentController({
-        db: { query: async (_sql, values) => { dbCalls.push(values); return { rows: [{ payments: [] }] }; } },
+        db: { query: async (sql, values) => {
+            dbCalls.push(values);
+            return { rows: sql.includes("AS payments") ? [{ payments: [] }] : [] };
+        } },
+        razorpay: { request: async () => { providerCalls++; } },
         transaction: async callback => {
             webhookTransactions++;
             return callback({ query: async () => ({ rows: [] }) });
@@ -52,6 +57,17 @@ test("serves authenticated payment routes and verifies raw webhook bodies over H
             assert.equal(missing.status, 400);
             assert.equal(typeof (await missing.json()).message, "string");
         }
+        const paidOrder = {
+            razorpay_order_id: "order_fixture", razorpay_payment_id: "pay_fixture", razorpay_signature: "a".repeat(64),
+        };
+        for (const [path, body] of [["verify", paidOrder], ["attempt", { paymentId: "pay_fixture" }]]) {
+            const foreign = await fetch(`${base}/8/${path}`, {
+                method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body),
+            });
+            assert.equal(foreign.status, 404);
+        }
+        assert.deepEqual(dbCalls, [["7", 4], ["8", 4, "order_fixture"], ["8", 4]]);
+        assert.equal(providerCalls, 0);
         const body = '{ "event": "payment.captured", "payload": { "payment": { "entity": ' +
             '{ "id": "pay_fixture", "order_id": "order_fixture", "amount": 100, "currency": "INR", "status": "captured" } } } }';
         const signed = {
