@@ -1,7 +1,14 @@
 const { toInrPaise } = require("../Services/paymentAmount");
 const { isProviderId } = require("../Services/paymentIdentifiers");
+const { matchesPayment } = require("../Services/paymentEntity");
+const { readVerification } = require("../Services/paymentRequest");
+const { verifiesCheckout } = require("../Services/paymentSignature");
+const { settlePayment } = require("../Services/paymentSettlement");
 
-function createPaymentController({ db, transaction, bookingHandler, bookingError, positiveId, razorpay }) {
+function createPaymentController({
+    db, transaction, bookingHandler, bookingError, positiveId, razorpay, keySecret,
+    notifyBooking, reserveRefund, submitReservedRefund,
+}) {
     function checkoutAmount(amount) {
         try {
             return toInrPaise(amount);
@@ -77,7 +84,58 @@ function createPaymentController({ db, transaction, bookingHandler, bookingError
         return res.set("Cache-Control", "no-store").json({ payments: record.payments });
     });
 
-    return { createPayment, paymentHistory };
+    async function applyOwnedPayment(bookingId, seeker, orderId, entity) {
+        return transaction(async client => {
+            const { rows: [booking] } = await client.query(
+                `SELECT b.*, ps.owner_id, b.expires_at IS NOT NULL AND b.expires_at <= clock_timestamp() AS expired
+                 FROM bookings b JOIN parking_spaces ps ON ps.id = b.parking_space_id
+                 WHERE b.id = $1 AND b.seeker_id = $2 FOR UPDATE OF b`, [bookingId, seeker]
+            );
+            if (!booking) throw bookingError(404, "Booking not found.");
+            const { rows: [payment] } = await client.query(
+                "SELECT * FROM payments WHERE booking_id = $1 AND razorpay_order_id = $2 FOR UPDATE",
+                [booking.id, orderId]
+            );
+            if (!payment) throw bookingError(404, "Payment record not found.");
+            if (payment.currency !== "INR" || !matchesPayment(entity, {
+                paymentId: entity.id, orderId, amount: checkoutAmount(payment.amount),
+            })) throw bookingError(400, "Payment details do not match the booking order.");
+            return settlePayment(client, booking, payment, entity, {
+                bookingError, notifyBooking, reserveRefund: submitReservedRefund ? reserveRefund : undefined,
+            });
+        });
+    }
+
+    const verifyPayment = bookingHandler(async (req, res) => {
+        const bookingId = req.params.id;
+        const input = readVerification(req.body);
+        if (!positiveId(bookingId) || !input) throw bookingError(400, "Valid Razorpay payment details are required.");
+        const { orderId, paymentId, signature } = input;
+        const { rows: [known] } = await db.query(
+            `SELECT p.razorpay_order_id, p.amount, p.currency FROM payments p JOIN bookings b ON b.id = p.booking_id
+             WHERE b.id = $1 AND b.seeker_id = $2 AND p.razorpay_order_id = $3`, [bookingId, req.user.userId, orderId]
+        );
+        if (!known) throw bookingError(404, "Payment order not found for this reservation.");
+        if (!keySecret) throw bookingError(503, "Payment verification is unavailable.");
+        if (!verifiesCheckout(keySecret, known.razorpay_order_id, paymentId, signature)) {
+            throw bookingError(400, "Invalid Razorpay payment signature.");
+        }
+        const entity = await razorpay.request(`/payments/${encodeURIComponent(paymentId)}`);
+        if (known.currency !== "INR" || !matchesPayment(entity, {
+            paymentId, orderId: known.razorpay_order_id, amount: checkoutAmount(known.amount),
+        })) throw bookingError(400, "Payment details do not match the booking order.");
+        if (entity.status === "authorized") {
+            return res.status(202).json({ message: "Payment is authorized and awaiting capture." });
+        }
+
+        const result = await applyOwnedPayment(bookingId, req.user.userId, orderId, entity);
+        if (result.refund) await submitReservedRefund(result.refund);
+        return res.json({
+            booking: { id: result.booking.id, status: result.booking.status }, payment: { status: result.payment.status },
+        });
+    });
+
+    return { createPayment, paymentHistory, verifyPayment };
 }
 
 module.exports = { createPaymentController };
