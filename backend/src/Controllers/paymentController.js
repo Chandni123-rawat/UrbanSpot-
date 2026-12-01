@@ -9,6 +9,14 @@ function createPaymentController({
     db, transaction, bookingHandler, bookingError, positiveId, razorpay, keySecret,
     notifyBooking, reserveRefund, submitReservedRefund, webhookSecret, applyRefund,
 }) {
+    function requireSeeker(req) {
+        const userId = req.user?.userId;
+        if (!Number.isSafeInteger(userId) || userId <= 0) {
+            throw bookingError(401, "Payment requires an authenticated account.");
+        }
+        return userId;
+    }
+
     function checkoutAmount(amount) {
         try {
             return toInrPaise(amount);
@@ -19,13 +27,14 @@ function createPaymentController({
     }
 
     const createPayment = bookingHandler(async (req, res) => {
+        const seeker = requireSeeker(req);
         if (!positiveId(req.params.id)) throw bookingError(400, "Invalid booking ID.");
         const { keyId } = razorpay;
         const result = await transaction(async client => {
             const { rows: [booking] } = await client.query(
                 `SELECT id, amount, status, pass_nonce,
                         expires_at IS NOT NULL AND expires_at <= clock_timestamp() AS expired
-                 FROM bookings WHERE id = $1 AND seeker_id = $2 FOR UPDATE`, [req.params.id, req.user.userId]
+                 FROM bookings WHERE id = $1 AND seeker_id = $2 FOR UPDATE`, [req.params.id, seeker]
             );
             if (!booking) throw bookingError(404, "Booking not found.");
             if (booking.status !== "PENDING_PAYMENT" || booking.expired) {
@@ -75,6 +84,7 @@ function createPaymentController({
         });
     });
     const paymentHistory = bookingHandler(async (req, res) => {
+        const seeker = requireSeeker(req);
         if (!positiveId(req.params.id)) throw bookingError(400, "Invalid booking ID.");
         const { rows: [record] } = await db.query(
             `SELECT COALESCE((
@@ -87,7 +97,7 @@ function createPaymentController({
                     FROM payments p WHERE p.booking_id = b.id
                 ) p
             ), '[]') AS payments
-            FROM bookings b WHERE b.id = $1 AND b.seeker_id = $2`, [req.params.id, req.user.userId]
+            FROM bookings b WHERE b.id = $1 AND b.seeker_id = $2`, [req.params.id, seeker]
         );
         if (!record) throw bookingError(404, "Booking not found.");
         return res.set("Cache-Control", "no-store").json({ payments: record.payments });
@@ -115,13 +125,14 @@ function createPaymentController({
     }
 
     const verifyPayment = bookingHandler(async (req, res) => {
+        const seeker = requireSeeker(req);
         const bookingId = req.params.id;
         const input = readVerification(req.body);
         if (!positiveId(bookingId) || !input) throw bookingError(400, "Valid Razorpay payment details are required.");
         const { orderId, paymentId, signature } = input;
         const { rows: [known] } = await db.query(
             `SELECT p.razorpay_order_id, p.amount, p.currency FROM payments p JOIN bookings b ON b.id = p.booking_id
-             WHERE b.id = $1 AND b.seeker_id = $2 AND p.razorpay_order_id = $3`, [bookingId, req.user.userId, orderId]
+             WHERE b.id = $1 AND b.seeker_id = $2 AND p.razorpay_order_id = $3`, [bookingId, seeker, orderId]
         );
         if (!known) throw bookingError(404, "Payment order not found for this reservation.");
         if (!keySecret) throw bookingError(503, "Payment verification is unavailable.");
@@ -136,7 +147,7 @@ function createPaymentController({
             return res.status(202).json({ message: "Payment is authorized and awaiting capture." });
         }
 
-        const result = await transaction(client => applyPayment(client, bookingId, orderId, entity, req.user.userId));
+        const result = await transaction(client => applyPayment(client, bookingId, orderId, entity, seeker));
         if (result.refund) await submitReservedRefund(result.refund);
         return res.json({
             booking: { id: result.booking.id, status: result.booking.status }, payment: { status: result.payment.status },
@@ -144,13 +155,14 @@ function createPaymentController({
     });
 
     const recordFailedAttempt = bookingHandler(async (req, res) => {
+        const seeker = requireSeeker(req);
         const bookingId = req.params.id;
         const paymentId = readAttempt(req.body);
         if (!positiveId(bookingId) || !paymentId) throw bookingError(400, "Invalid payment attempt.");
         const { rows: [known] } = await db.query(
             `SELECT p.razorpay_order_id, p.amount, p.currency FROM payments p JOIN bookings b ON b.id = p.booking_id
              WHERE b.id = $1 AND b.seeker_id = $2 AND p.razorpay_order_id IS NOT NULL ORDER BY p.id DESC LIMIT 1`,
-            [bookingId, req.user.userId]
+            [bookingId, seeker]
         );
         if (!known) throw bookingError(404, "Payment order not found.");
         const entity = await razorpay.request(`/payments/${encodeURIComponent(paymentId)}`);
@@ -160,7 +172,7 @@ function createPaymentController({
         if (entity.status !== "failed") {
             return res.status(202).json({ message: "Payment status has not been reported as failed." });
         }
-        await transaction(client => applyPayment(client, bookingId, known.razorpay_order_id, entity, req.user.userId));
+        await transaction(client => applyPayment(client, bookingId, known.razorpay_order_id, entity, seeker));
         return res.json({ message: "Failed payment recorded." });
     });
 

@@ -88,3 +88,15 @@ test("a repeat failure for the same attempt does not rewrite the payment or noti
     assert.equal(repeated.calls.length, 4);
     assert.equal(repeated.calls.some(call => call.includes("UPDATE payments")), false);
 });
+
+test("customer handlers fail closed when authentication supplies no valid seeker", async () => {
+    const controller = createPaymentController({
+        bookingHandler: handler => handler,
+        bookingError: (status, message) => Object.assign(new Error(message), { status }),
+    });
+    for (const handler of [controller.createPayment, controller.paymentHistory, controller.verifyPayment, controller.recordFailedAttempt]) {
+        for (const user of [undefined, {}, { userId: "4" }, { userId: 0 }]) {
+            await assert.rejects(handler({ user }, {}), { status: 401 });
+        }
+    }
+});
