@@ -45,6 +45,22 @@ test("bounds a stalled response body", async () => {
     await assert.rejects(provider.request("/orders"), { status: 504, message: "Razorpay did not respond in time." });
 });
 
+test("bounds the wait for provider headers and does not retry an uncertain order create", async () => {
+    let calls = 0;
+    const provider = createPaymentProvider({
+        ...keys,
+        timeoutMs: 5,
+        fetchImpl: async (_url, { signal }) => {
+            calls++;
+            await require("node:timers/promises").setTimeout(1000, undefined, { signal });
+            assert.fail("The provider deadline should abort the wait for headers");
+        },
+    });
+    await assert.rejects(provider.request("/orders", { method: "POST", body: { amount: 100, currency: "INR" } }),
+        { status: 504, message: "Razorpay did not respond in time." });
+    assert.equal(calls, 1);
+});
+
 test("discards upstream error bodies and rejects non-object success payloads", async () => {
     let cancelled = false;
     const provider = createPaymentProvider({ ...keys, fetchImpl: async () => ({
