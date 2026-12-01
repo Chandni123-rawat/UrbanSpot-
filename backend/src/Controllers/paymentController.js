@@ -11,6 +11,7 @@ const refundEvents = new Map([["refund.processed", "processed"], ["refund.failed
 function createPaymentController({
     db, transaction, bookingHandler, bookingError, positiveId, razorpay, keySecret,
     notifyBooking, reserveRefund, submitReservedRefund, webhookSecret, applyRefund, logger = console,
+    testCredentials, getWebhookSecret,
 }) {
     function requireSeeker(req) {
         const userId = req.user?.userId;
@@ -32,7 +33,7 @@ function createPaymentController({
     const createPayment = bookingHandler(async (req, res) => {
         const seeker = requireSeeker(req);
         if (!positiveId(req.params.id)) throw bookingError(400, "Invalid booking ID.");
-        const { keyId } = razorpay;
+        const keyId = testCredentials ? testCredentials().key_id : razorpay.keyId;
         const result = await transaction(async client => {
             const { rows: [booking] } = await client.query(
                 `SELECT id, amount, status, pass_nonce,
@@ -148,8 +149,9 @@ function createPaymentController({
              WHERE b.id = $1 AND b.seeker_id = $2 AND p.razorpay_order_id = $3`, [bookingId, seeker, orderId]
         );
         if (!known) throw bookingError(404, "Payment order not found for this reservation.");
-        if (!keySecret) throw bookingError(503, "Payment verification is unavailable.");
-        if (!verifiesCheckout(keySecret, known.razorpay_order_id, paymentId, signature)) {
+        const secret = testCredentials ? testCredentials().key_secret : keySecret;
+        if (!secret) throw bookingError(503, "Payment verification is unavailable.");
+        if (!verifiesCheckout(secret, known.razorpay_order_id, paymentId, signature)) {
             throw bookingError(400, "Invalid Razorpay payment signature.");
         }
         const entity = await razorpay.request(`/payments/${encodeURIComponent(paymentId)}`);
@@ -191,8 +193,10 @@ function createPaymentController({
     });
 
     const razorpayWebhook = bookingHandler(async (req, res) => {
-        if (!webhookSecret) throw bookingError(503, "Payment webhook is unavailable.");
-        if (!verifiesWebhook(webhookSecret, req.rawBody, req.get("x-razorpay-signature"))) {
+        testCredentials?.();
+        const secret = getWebhookSecret ? getWebhookSecret() : webhookSecret;
+        if (!secret) throw bookingError(503, "Payment webhook is unavailable.");
+        if (!verifiesWebhook(secret, req.rawBody, req.get("x-razorpay-signature"))) {
             throw bookingError(400, "Invalid Razorpay webhook signature.");
         }
         const eventId = req.get("x-razorpay-event-id");
@@ -254,4 +258,28 @@ function createPaymentController({
     return { createPayment, paymentHistory, verifyPayment, recordFailedAttempt, razorpayWebhook };
 }
 
+let integratedController;
+function getIntegratedController() {
+    if (integratedController) return integratedController;
+    const db = require("../config/db");
+    const razorpay = require("../config/razorpay");
+    const { transaction, bookingHandler, bookingError } = require("../services/bookingTransaction");
+    const { positiveId } = require("../services/parkingValidation");
+    const { reserveRefund, applyRefund, submitReservedRefund } = require("../services/refundService");
+    const { notifyBooking } = require("../services/notificationService");
+    integratedController = createPaymentController({
+        db, razorpay, transaction, bookingHandler, bookingError, positiveId,
+        reserveRefund, applyRefund, submitReservedRefund, notifyBooking,
+        testCredentials: () => razorpay.testCredentials(),
+        getWebhookSecret: () => process.env.RAZORPAY_WEBHOOK_SECRET,
+    });
+    return integratedController;
+}
+
 module.exports = { createPaymentController };
+for (const name of ["createPayment", "verifyPayment", "razorpayWebhook", "paymentHistory", "recordFailedAttempt"]) {
+    Object.defineProperty(module.exports, name, {
+        enumerable: true,
+        get: () => getIntegratedController()[name],
+    });
+}

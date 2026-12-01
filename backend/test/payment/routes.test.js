@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { createPaymentRoutes } = require("../../src/Routes/paymentRoutes");
+const { createPaymentRoutes } = require("../../src/Services/paymentRouterFactory");
 
 test("registers authentication before the booking-scoped handlers", () => {
     const registrations = [];

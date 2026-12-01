@@ -4,7 +4,7 @@ const { createHmac } = require("node:crypto");
 const { test } = require("node:test");
 const express = require("express");
 const { createPaymentController } = require("../../src/Controllers/paymentController");
-const { createPaymentRoutes } = require("../../src/Routes/paymentRoutes");
+const { createPaymentRoutes } = require("../../src/Services/paymentRouterFactory");
 
 test("serves authenticated payment routes and verifies raw webhook bodies over HTTP", async () => {
     const app = express();

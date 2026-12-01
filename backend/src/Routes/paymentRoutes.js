@@ -1,11 +1,6 @@
-function createPaymentRoutes({ Router, authenticate, controller }) {
-    const router = Router();
-    router.post("/webhook", controller.razorpayWebhook);
-    router.get("/:id/history", authenticate, controller.paymentHistory);
-    router.post("/:id/create", authenticate, controller.createPayment);
-    router.post("/:id/verify", authenticate, controller.verifyPayment);
-    router.post("/:id/attempt", authenticate, controller.recordFailedAttempt);
-    return router;
-}
+const { Router } = require("express");
+const authenticate = require("../middleware/authMiddleware");
+const controller = require("../Controllers/paymentController");
+const { createPaymentRoutes } = require("../Services/paymentRouterFactory");
 
-module.exports = { createPaymentRoutes };
+module.exports = createPaymentRoutes({ Router, authenticate, controller });
