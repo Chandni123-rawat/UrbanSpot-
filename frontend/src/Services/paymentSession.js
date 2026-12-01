@@ -14,6 +14,16 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
         onState({ phase, message, canRetryVerification: phase === "pending" && Boolean(verification) });
     }
 
+    function disposeCheckout() {
+        const instance = checkout;
+        checkout = undefined;
+        try {
+            instance?.close();
+        } catch {
+            // Provider teardown must not interrupt booking updates or React cleanup.
+        }
+    }
+
     async function verify() {
         if (abort.signal.aborted || !verification || !["checkout", "pending"].includes(phase)) return;
         const current = generation;
@@ -88,18 +98,15 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
             checkout.open();
         } catch {
             if (!active() || !["opening", "checkout"].includes(phase)) return;
-            const failedCheckout = checkout;
-            checkout = undefined;
             update("error", "Unable to open Razorpay Checkout. Try again.");
-            failedCheckout?.close();
+            disposeCheckout();
         }
     }
 
     function close() {
         abort.abort();
         verification = undefined;
-        checkout?.close();
-        checkout = undefined;
+        disposeCheckout();
     }
 
     return { open, close, retryVerification: verify };

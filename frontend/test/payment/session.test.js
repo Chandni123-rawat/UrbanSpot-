@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPaymentSession } from "../../src/Services/paymentSession.js";
 
-function fixture(verify = async () => ({ status: 202 }), loadSdk = async Checkout => Checkout) {
+function fixture(verify = async () => ({ status: 202 }), loadSdk = async Checkout => Checkout, closeSdk = () => {}) {
     const states = [], requests = [];
     const instances = [];
     class Checkout {
         constructor(options) { this.options = options; instances.push(this); }
         on(event, callback) { assert.equal(event, "payment.failed"); this.fail = callback; }
         open() {}
-        close() { this.options.modal.ondismiss(); }
+        close() { this.options.modal.ondismiss(); closeSdk(); }
     }
     const api = { async post(path, body, options) {
         requests.push({ path, body, options });
@@ -104,4 +104,19 @@ test("rechecks the same signed payment after a network failure without opening n
     session.close();
     await session.retryVerification();
     assert.equal(requests.length, 3);
+});
+
+test("aborts the session and releases checkout even when SDK teardown throws", async () => {
+    let closes = 0;
+    const { session, requests, instances } = fixture(undefined, undefined, () => {
+        closes++;
+        throw new Error("SDK teardown failed");
+    });
+    await session.open();
+    session.close();
+    session.close();
+    await instances[0].options.handler({});
+    assert.equal(closes, 1);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].options.signal.aborted, true);
 });
