@@ -9,7 +9,7 @@ const entity = { id: "pay_fixture", order_id: "order_fixture", amount: 1234, cur
 const signature = createHmac("sha256", secret).update("order_fixture|pay_fixture").digest("hex");
 
 function fixture({ provider = entity, known = payment, locked = payment, attemptCount = 1, expired = false,
-    reserveRefund, submitReservedRefund, logger } = {}) {
+    reserveRefund, submitReservedRefund, logger, failWrite } = {}) {
     const calls = [];
     const booking = { id: 7, status: "PENDING_PAYMENT", seeker_id: 4, owner_id: 5, expired };
     const controller = createPaymentController({
@@ -20,6 +20,7 @@ function fixture({ provider = entity, known = payment, locked = payment, attempt
         transaction: async callback => {
             const result = await callback({ query: async (sql) => {
             calls.push(sql);
+            if (failWrite && sql.includes(failWrite)) throw new Error("fixture database write failed");
             if (sql.includes("FROM bookings")) return { rows: [booking] };
             if (sql.includes("SELECT * FROM payments")) return { rows: [locked] };
             if (sql.includes("INSERT INTO")) return { rowCount: attemptCount };
@@ -132,4 +133,23 @@ test("customer handlers fail closed when authentication supplies no valid seeker
             await assert.rejects(handler({ user }, {}), { status: 401 });
         }
     }
+});
+
+test("a failed settlement write prevents confirmation side effects and a success response", async () => {
+    const { verify, calls, res } = fixture({ failWrite: "UPDATE bookings" });
+    await assert.rejects(verify(), /fixture database write failed/);
+    assert.equal(calls.includes("commit"), false);
+    assert.equal(calls.includes("payment-success"), false);
+    assert.equal(res.body, undefined);
+});
+
+test("a late failed attempt leaves a captured payment and confirmed booking intact", async () => {
+    const captured = { ...payment, status: "SUCCESS", razorpay_payment_id: "pay_other" };
+    const { verify, calls, res } = fixture({
+        provider: { ...entity, status: "failed" }, locked: captured,
+    });
+    await verify();
+    assert.equal(res.body.payment.status, "SUCCESS");
+    assert.equal(calls.some(call => call.includes("UPDATE payments") || call.includes("UPDATE bookings")), false);
+    assert.equal(calls.some(call => call.startsWith("payment-failed:")), false);
 });
