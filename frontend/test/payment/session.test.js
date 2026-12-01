@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPaymentSession } from "../../src/Services/paymentSession.js";
 
-function fixture(verify = async () => ({ status: 202 })) {
+function fixture(verify = async () => ({ status: 202 }), loadSdk = async Checkout => Checkout) {
     const states = [], requests = [];
     const instances = [];
     class Checkout {
@@ -18,7 +18,7 @@ function fixture(verify = async () => ({ status: 202 })) {
         } } };
         if (path.endsWith("/verify")) return verify();
     } };
-    const session = createPaymentSession({ api, id: "7", onState: state => states.push(state), loadCheckout: async () => Checkout });
+    const session = createPaymentSession({ api, id: "7", onState: state => states.push(state), loadCheckout: () => loadSdk(Checkout) });
     return { session, states, requests, instances };
 }
 
@@ -68,4 +68,20 @@ test("keeps an interrupted verification pending and reports a confirmed payment"
         await instances[0].options.handler({});
         assert.equal(states.at(-1).phase, phase);
     }
+});
+
+test("never requests an order when SDK loading fails or the checkout has been disposed", async () => {
+    const failed = fixture(undefined, async () => { throw new Error("SDK blocked"); });
+    await failed.session.open();
+    assert.equal(failed.states.at(-1).phase, "error");
+    assert.equal(failed.requests.length, 0);
+
+    let finish;
+    const stale = fixture(undefined, Checkout => new Promise(resolve => { finish = () => resolve(Checkout); }));
+    const opening = stale.session.open();
+    stale.session.close();
+    finish();
+    await opening;
+    assert.equal(stale.requests.length, 0);
+    assert.equal(stale.instances.length, 0);
 });

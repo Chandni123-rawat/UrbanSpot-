@@ -19,6 +19,8 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
         const active = () => !abort.signal.aborted && generation === current;
         update("opening", "Opening Razorpay Checkout…");
         try {
+            const Razorpay = await loadCheckout();
+            if (!active()) return;
             const { data } = await api.post(`${path}/create`, undefined, options);
             if (!active()) return;
             const order = data?.razorpay;
@@ -27,9 +29,6 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
                 !Number.isSafeInteger(order.amount) || order.amount < 100 || order.currency !== "INR") {
                 throw new Error("Invalid payment order.");
             }
-            const Razorpay = await loadCheckout();
-            if (!active()) return;
-
             checkout = new Razorpay({
                 key: order.keyId,
                 order_id: order.orderId,
