@@ -26,3 +26,10 @@ test("preserves terminal payments and rejects a competing capture", () => {
     }
     assert.equal(paymentTransition(pending, { status: "PENDING" }, { status: "authorized" }), "conflict");
 });
+
+test("does not apply a provider event to an unrecognized local payment state", () => {
+    for (const status of [undefined, null, "REFUND_PENDING", "UNKNOWN"]) {
+        assert.equal(paymentTransition(pending, { status }, capture), "conflict");
+        assert.equal(paymentTransition(pending, { status }, failed), "conflict");
+    }
+});
