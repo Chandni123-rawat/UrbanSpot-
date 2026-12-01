@@ -201,7 +201,9 @@ function createPaymentController({
             if (!applyRefund) throw bookingError(503, "Refund webhook processing is unavailable.");
             await client.query("SELECT id FROM bookings WHERE id = $1 FOR UPDATE", [known.booking_id]);
             const { rows: [payment] } = await client.query("SELECT * FROM payments WHERE id = $1 FOR UPDATE", [known.id]);
-            if (!payment || payment.razorpay_payment_id !== entity.payment_id) {
+            if (!payment || !["SUCCESS", "REFUNDED"].includes(payment.status) ||
+                payment.razorpay_payment_id !== entity.payment_id || payment.currency !== "INR" ||
+                entity.amount > checkoutAmount(payment.amount)) {
                 throw bookingError(409, "Refund does not match the captured payment.");
             }
             await applyRefund(client, payment, { ...entity, status: refundStatus });

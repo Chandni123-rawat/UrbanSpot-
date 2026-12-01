@@ -8,15 +8,17 @@ const payload = { event: "payment.captured", payload: { payment: { entity: {
     id: "pay_fixture", order_id: "order_fixture", amount: 1234, currency: "INR", status: "captured",
 } } } };
 
-function fixture({ known = true, duplicate = false } = {}) {
+function fixture({ known = true, duplicate = false, applyRefund } = {}) {
     const calls = [];
     const { razorpayWebhook } = createPaymentController({
         bookingHandler: handler => handler,
         bookingError: (status, message) => Object.assign(new Error(message), { status }),
         webhookSecret: secret,
+        applyRefund,
         transaction: callback => callback({ query: async (sql) => {
             calls.push(sql);
             if (sql.startsWith("SELECT booking_id")) return { rows: known ? [{ booking_id: 7 }] : [] };
+            if (sql.startsWith("SELECT id, booking_id")) return { rows: [{ id: 3, booking_id: 7 }] };
             if (sql.includes("INSERT INTO razorpay_webhook_events")) return { rowCount: duplicate ? 0 : 1 };
             if (sql.includes("FROM bookings")) return { rows: [{ id: 7, status: "CONFIRMED" }] };
             if (sql.includes("SELECT * FROM payments")) return { rows: [{
@@ -58,4 +60,15 @@ test("leaves unmatched events unclaimed and ignores unsupported events", async (
     assert.equal(calls.length, 1);
     await run({ event: "order.paid" });
     assert.equal(calls.length, 1);
+});
+
+test("passes a matched refund to the refund service and rejects amounts above capture", async () => {
+    const seen = [];
+    const { run } = fixture({ applyRefund: async (_client, payment, refund) => seen.push([payment.id, refund.status]) });
+    const refund = amount => ({ event: "refund.processed", payload: { refund: { entity: {
+        id: "rfnd_fixture", payment_id: "pay_fixture", amount,
+    } } } });
+    assert.deepEqual(await run(refund(1234)), { received: true });
+    await assert.rejects(run(refund(1235)), { status: 409 });
+    assert.deepEqual(seen, [[3, "processed"]]);
 });
