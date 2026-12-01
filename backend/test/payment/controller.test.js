@@ -69,3 +69,25 @@ test("rejects malformed upstream orders before inserting payment records", async
     await assert.rejects(create(), { status: 502 });
     assert.equal(calls.length, 3);
 });
+
+test("scopes history to the booking seeker and distinguishes empty history from inaccessible bookings", async () => {
+    for (const row of [{ payments: [] }, undefined]) {
+        const history = createPaymentController({
+            db: { query: async (sql, params) => {
+                assert.match(sql, /b\.seeker_id = \$2/);
+                assert.deepEqual(params, ["7", 4]);
+                return { rows: row ? [row] : [] };
+            } },
+            bookingHandler: handler => handler,
+            bookingError: (status, message) => Object.assign(new Error(message), { status }),
+            positiveId: id => id === "7",
+        }).paymentHistory;
+        const req = { params: { id: "7" }, user: { userId: 4 } };
+        const res = {
+            set(name, value) { assert.deepEqual([name, value], ["Cache-Control", "no-store"]); return this; },
+            json(body) { assert.deepEqual(body, { payments: [] }); },
+        };
+        if (row) await history(req, res);
+        else await assert.rejects(history(req, res), { status: 404 });
+    }
+});

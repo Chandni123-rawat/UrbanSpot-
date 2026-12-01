@@ -2,11 +2,15 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createPaymentRoutes } = require("../../src/Routes/paymentRoutes");
 
-test("registers authentication before the booking-scoped create handler", () => {
+test("registers authentication before the booking-scoped handlers", () => {
     const registrations = [];
-    const router = { post: (...args) => registrations.push(args) };
+    const router = { get: (...args) => registrations.push(args), post: (...args) => registrations.push(args) };
     const authenticate = () => {};
     const createPayment = () => {};
-    assert.equal(createPaymentRoutes({ Router: () => router, authenticate, controller: { createPayment } }), router);
-    assert.deepEqual(registrations, [["/:id/create", authenticate, createPayment]]);
+    const paymentHistory = () => {};
+    const controller = { createPayment, paymentHistory };
+    assert.equal(createPaymentRoutes({ Router: () => router, authenticate, controller }), router);
+    assert.deepEqual(registrations, [
+        ["/:id/history", authenticate, paymentHistory], ["/:id/create", authenticate, createPayment],
+    ]);
 });
