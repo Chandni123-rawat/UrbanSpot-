@@ -85,3 +85,23 @@ test("never requests an order when SDK loading fails or the checkout has been di
     assert.equal(stale.requests.length, 0);
     assert.equal(stale.instances.length, 0);
 });
+
+test("rechecks the same signed payment after a network failure without opening new checkout", async () => {
+    let calls = 0;
+    const { session, states, instances, requests } = fixture(async () => {
+        if (++calls === 1) throw new Error("offline");
+        return { status: 200, data: { booking: { status: "CONFIRMED" } } };
+    });
+    await session.open();
+    const signed = { razorpay_order_id: "order_fixture", razorpay_payment_id: "pay_fixture", razorpay_signature: "fixture" };
+    await instances[0].options.handler({ ...signed, ignored: true });
+    assert.equal(states.at(-1).canRetryVerification, true);
+    await session.open();
+    await Promise.all([session.retryVerification(), session.retryVerification()]);
+    assert.equal(states.at(-1).phase, "success");
+    assert.equal(instances.length, 1);
+    assert.deepEqual(requests.slice(1).map(request => request.body), [signed, signed]);
+    session.close();
+    await session.retryVerification();
+    assert.equal(requests.length, 3);
+});

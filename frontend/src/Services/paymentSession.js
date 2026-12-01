@@ -6,11 +6,36 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
     const path = `/payments/${encodeURIComponent(id)}`;
     let phase = "ready";
     let checkout;
+    let verification;
     let generation = 0;
 
     function update(next, message = "") {
         phase = next;
-        onState({ phase, message });
+        onState({ phase, message, canRetryVerification: phase === "pending" && Boolean(verification) });
+    }
+
+    async function verify() {
+        if (abort.signal.aborted || !verification || !["checkout", "pending"].includes(phase)) return;
+        const current = generation;
+        const active = () => !abort.signal.aborted && generation === current;
+        update("verifying", "Checking payment with Razorpay…");
+        try {
+            const result = await api.post(`${path}/verify`, verification, options);
+            if (!active()) return;
+            if (result.status === 202) {
+                update("pending", "Payment is authorized and awaiting capture.");
+            } else if (result.data?.payment?.status === "FAILED") {
+                verification = undefined;
+                update("error", "Payment was unsuccessful.");
+            } else if (result.data?.booking?.status === "CONFIRMED") {
+                verification = undefined;
+                update("success", "Payment verified.");
+            } else {
+                update("pending", "Payment status is being checked.");
+            }
+        } catch {
+            if (active()) update("pending", "Verification was interrupted. Check the same payment again.");
+        }
     }
 
     async function open() {
@@ -41,19 +66,14 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
                     checkout = undefined;
                     update("cancelled", "Checkout closed.");
                 } },
-                handler: async response => {
+                handler: response => {
                     if (!active() || phase !== "checkout") return;
-                    update("verifying", "Checking payment with Razorpay…");
-                    try {
-                        const result = await api.post(`${path}/verify`, response, options);
-                        if (!active()) return;
-                        if (result.status === 202) update("pending", "Payment is authorized and awaiting capture.");
-                        else if (result.data?.payment?.status === "FAILED") update("error", "Payment was unsuccessful.");
-                        else if (result.data?.booking?.status === "CONFIRMED") update("success", "Payment verified.");
-                        else update("pending", "Payment status is being checked.");
-                    } catch {
-                        if (active()) update("pending", "Verification is pending. Check your booking before paying again.");
-                    }
+                    verification = {
+                        razorpay_order_id: response?.razorpay_order_id,
+                        razorpay_payment_id: response?.razorpay_payment_id,
+                        razorpay_signature: response?.razorpay_signature,
+                    };
+                    return verify();
                 },
             });
             checkout.on("payment.failed", response => {
@@ -77,9 +97,10 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
 
     function close() {
         abort.abort();
+        verification = undefined;
         checkout?.close();
         checkout = undefined;
     }
 
-    return { open, close };
+    return { open, close, retryVerification: verify };
 }

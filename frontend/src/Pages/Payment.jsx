@@ -77,6 +77,10 @@ function BookingPayment({ id, api, onConfirmed }) {
                     onClick={() => { void session.current?.open(); }}>
                     {active ? "Checkout in progress…" : "Open Razorpay Checkout"}
                 </button>
+                {checkout.canRetryVerification && <button type="button"
+                    onClick={() => { void session.current?.retryVerification(); }}>
+                    Check payment status
+                </button>}
             </> : <p>{confirmedStatuses.includes(booking.status)
                 ? "Your booking is confirmed."
                 : `This booking is ${booking.status.toLowerCase().replaceAll("_", " ")}.`}</p>}
