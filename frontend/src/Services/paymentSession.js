@@ -79,10 +79,19 @@ export function createPaymentSession({ api, id, onState, loadCheckout = loadPaym
                 } },
                 handler: response => {
                     if (!active() || phase !== "checkout") return;
+                    const { razorpay_order_id: orderId, razorpay_payment_id: paymentId,
+                        razorpay_signature: signature } = response ?? {};
+                    if (orderId !== order.orderId || typeof paymentId !== "string" ||
+                        paymentId.length > 80 || !/^pay_[a-zA-Z0-9_]+$/.test(paymentId) ||
+                        typeof signature !== "string" || signature.length !== 64 || /[^a-f0-9]/i.test(signature)) {
+                        update("pending", "Checkout returned incomplete payment details. Check your booking before paying again.");
+                        disposeCheckout();
+                        return;
+                    }
                     verification = {
-                        razorpay_order_id: response?.razorpay_order_id,
-                        razorpay_payment_id: response?.razorpay_payment_id,
-                        razorpay_signature: response?.razorpay_signature,
+                        razorpay_order_id: orderId,
+                        razorpay_payment_id: paymentId,
+                        razorpay_signature: signature,
                     };
                     return verify();
                 },

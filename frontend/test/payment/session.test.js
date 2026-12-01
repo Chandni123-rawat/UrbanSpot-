@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPaymentSession } from "../../src/Services/paymentSession.js";
 
+const signed = { razorpay_order_id: "order_fixture", razorpay_payment_id: "pay_fixture", razorpay_signature: "a".repeat(64) };
+
 function fixture(verify = async () => ({ status: 202 }), loadSdk = async Checkout => Checkout, closeSdk = () => {}) {
     const states = [], requests = [];
     const instances = [];
@@ -37,7 +39,7 @@ test("guards duplicate checkout and allows reopening after dismissal", async () 
 test("dismissal cannot release verification or pending capture", async () => {
     const { session, states, requests, instances } = fixture();
     await session.open();
-    const verification = instances[0].options.handler({ razorpay_payment_id: "pay_fixture" });
+    const verification = instances[0].options.handler(signed);
     instances[0].options.modal.ondismiss();
     await verification;
     await session.open();
@@ -65,7 +67,7 @@ test("keeps an interrupted verification pending and reports a confirmed payment"
     ]) {
         const { session, states, instances } = fixture(verify);
         await session.open();
-        await instances[0].options.handler({});
+        await instances[0].options.handler(signed);
         assert.equal(states.at(-1).phase, phase);
     }
 });
@@ -93,7 +95,6 @@ test("rechecks the same signed payment after a network failure without opening n
         return { status: 200, data: { booking: { id: 7, status: "CONFIRMED" }, payment: { status: "SUCCESS" } } };
     });
     await session.open();
-    const signed = { razorpay_order_id: "order_fixture", razorpay_payment_id: "pay_fixture", razorpay_signature: "fixture" };
     await instances[0].options.handler({ ...signed, ignored: true });
     assert.equal(states.at(-1).canRetryVerification, true);
     await session.open();
@@ -129,9 +130,24 @@ test("keeps checkout locked when a verification response belongs to another book
     ]) {
         const { session, states, instances } = fixture(async () => ({ status: 200, data }));
         await session.open();
-        await instances[0].options.handler({});
+        await instances[0].options.handler(signed);
         await session.open();
         assert.equal(states.at(-1).phase, "pending");
         assert.equal(instances.length, 1);
+    }
+});
+
+test("holds checkout pending without submitting or retrying malformed SDK callbacks", async () => {
+    for (const malformed of [undefined, { ...signed, razorpay_order_id: "order_other" }, {
+        ...signed, razorpay_signature: "x".repeat(64),
+    }]) {
+        const { session, requests, instances, states } = fixture();
+        await session.open();
+        await instances[0].options.handler(malformed);
+        await session.retryVerification();
+        await session.open();
+        assert.equal(requests.length, 1);
+        assert.equal(states.at(-1).phase, "pending");
+        assert.equal(states.at(-1).canRetryVerification, false);
     }
 });
