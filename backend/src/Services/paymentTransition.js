@@ -4,7 +4,9 @@ function paymentTransition(booking, payment, entity) {
         return entity.status === "captured" && payment.razorpay_payment_id !== entity.id
             ? "conflict" : "unchanged";
     }
-    if (entity.status === "failed") return "fail";
+    if (entity.status === "failed") {
+        return payment.status === "FAILED" && payment.razorpay_payment_id === entity.id ? "unchanged" : "fail";
+    }
     if (booking.status === "PENDING_PAYMENT" && !booking.expired) return "confirm";
     if (["PENDING_PAYMENT", "EXPIRED", "CANCELLED", "PAYMENT_FAILED"].includes(booking.status)) return "refund";
     return "conflict";

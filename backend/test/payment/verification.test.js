@@ -75,3 +75,16 @@ test("does not reapply confirmation or overwrite another payment's attempt", asy
     await assert.rejects(conflict.verify(), { status: 409 });
     assert.equal(conflict.calls.some(call => call.includes("UPDATE payments")), false);
 });
+
+test("a repeat failure for the same attempt does not rewrite the payment or notify again", async () => {
+    const repeated = fixture({
+        provider: { ...entity, status: "failed" },
+        locked: { ...payment, status: "FAILED", razorpay_payment_id: entity.id },
+    });
+    await repeated.verify();
+    assert.deepEqual(repeated.res.body, {
+        booking: { id: 7, status: "PENDING_PAYMENT" }, payment: { status: "FAILED" },
+    });
+    assert.equal(repeated.calls.length, 4);
+    assert.equal(repeated.calls.some(call => call.includes("UPDATE payments")), false);
+});
